@@ -47,7 +47,7 @@ MILD_MULTIPLE = 2.0
 # see_doctor_promptly: per-test multiple of the limit beyond which we escalate.
 SEE_DOCTOR_MULTIPLE: dict[str, float] = {test_id: 5.0 for test_id in TEST_IDS}
 # Low-side tests escalate when value < ref_low / this divisor.
-SEE_DOCTOR_LOW_DIVISOR: dict[str, float] = {"albumin": 2.0, "total_protein": 2.0}
+SEE_DOCTOR_LOW_DIVISOR: dict[str, float] = {"albumin": 3.0, "total_protein": 3.0}
 
 # --- Generic plausibility bounds (sanity warning only, never used for triage) ---
 PLAUSIBLE_BOUNDS: dict[str, tuple[float, float]] = {
