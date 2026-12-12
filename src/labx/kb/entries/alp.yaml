@@ -1,0 +1,32 @@
+id: alp
+canonical_name: Alkaline phosphatase
+aliases:
+- ALP
+- ALKP
+- Alk Phos
+- Alkaline Phosphatase (ALP)
+category: liver
+unit_variants:
+- U/L
+- IU/L
+what_it_measures: ALP is an enzyme found throughout the body, with higher amounts in the liver, bile
+  ducts and bones. This test measures how much ALP is in the blood.
+if_high_common_reasons:
+- Blocked bile ducts
+- Scarring of the liver (cirrhosis)
+- Inflammation of the liver (hepatitis)
+- Mononucleosis
+- A bone disorder such as Paget disease of bone (suggested when other liver tests are normal)
+- Hodgkin lymphoma (with moderately high levels)
+- Heart failure (with moderately high levels)
+- Certain infections (with moderately high levels)
+if_low: Lower-than-usual ALP has been linked to zinc deficiency, protein deficiency, malnutrition,
+  pernicious anemia, thyroid disease, Wilson disease and hypophosphatasia.
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Alkaline Phosphatase: MedlinePlus Medical Test'
+  url: https://medlineplus.gov/lab-tests/alkaline-phosphatase/
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

@@ -1,0 +1,26 @@
+id: total_protein
+canonical_name: Total protein
+aliases:
+- Total Protein
+- Protein Total
+- Serum Total Protein
+- TP
+category: liver
+unit_variants:
+- g/dL
+- g/L
+what_it_measures: This test measures the total amount of protein in the blood. The same test is also
+  used to compare albumin with globulin levels (the A/G ratio).
+if_high_common_reasons:
+- Infections such as HIV or viral hepatitis
+- Multiple myeloma
+if_low: Lower-than-usual total protein may be linked to liver disease, kidney disease, malnutrition,
+  or conditions where food is not absorbed well, such as celiac disease or Crohn disease.
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Total Protein and Albumin/Globulin (A/G) Ratio: MedlinePlus Medical Test'
+  url: https://medlineplus.gov/lab-tests/total-protein-and-albumin-globulin-a-g-ratio/
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

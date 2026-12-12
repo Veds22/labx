@@ -1,0 +1,25 @@
+id: bilirubin_direct
+canonical_name: Direct bilirubin
+aliases:
+- Direct Bilirubin
+- Bilirubin Direct
+- Bilirubin (Direct)
+- D. Bilirubin
+- Conjugated Bilirubin
+category: liver
+unit_variants:
+- mg/dL
+- µmol/L
+what_it_measures: Direct bilirubin is the form of bilirubin also called conjugated bilirubin. Bilirubin
+  is a yellowish pigment in bile, a fluid made by the liver, and the liver processes it so the body
+  can remove it in stool.
+if_high_common_reasons: []
+if_low: ''
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Bilirubin blood test: MedlinePlus Medical Encyclopedia'
+  url: https://medlineplus.gov/ency/article/003479.htm
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

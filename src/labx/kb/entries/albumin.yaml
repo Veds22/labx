@@ -1,0 +1,28 @@
+id: albumin
+canonical_name: Albumin
+aliases:
+- Albumin
+- Serum Albumin
+- ALB
+category: liver
+unit_variants:
+- g/dL
+- g/L
+what_it_measures: Albumin is a protein made by the liver. It helps carry small molecules such as bilirubin,
+  calcium and some medicines through the blood and helps keep fluid from leaking out of blood vessels
+  into tissues. This test measures how much albumin is in the blood.
+if_high_common_reasons:
+- Dehydration
+- A high-protein diet
+- A tourniquet left on for a long time when blood is drawn
+if_low: Lower-than-usual albumin may be linked to kidney disease, liver disease such as hepatitis or
+  cirrhosis, or poor absorption or intake of nutrients (for example after weight-loss surgery, or with
+  celiac disease, Crohn disease, a low-protein diet or Whipple disease).
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Albumin blood (serum) test: MedlinePlus Medical Encyclopedia'
+  url: https://medlineplus.gov/ency/article/003480.htm
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

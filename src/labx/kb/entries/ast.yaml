@@ -1,0 +1,36 @@
+id: ast
+canonical_name: Aspartate aminotransferase
+aliases:
+- SGOT
+- AST
+- AST (SGOT)
+- S.G.O.T.
+- Aspartate Transaminase
+category: liver
+unit_variants:
+- U/L
+- IU/L
+what_it_measures: AST is an enzyme found mainly in the liver, and also in the heart, muscles and other
+  tissues. When cells that contain AST are damaged, AST is released into the blood, and this test measures
+  how much is there.
+if_high_common_reasons:
+- Liver disease or other liver problems
+- Inflammation of the liver (hepatitis)
+- Scarring of the liver (cirrhosis)
+- Mononucleosis
+- Heart procedures or heart problems
+- Inflammation of the pancreas (pancreatitis)
+- Too much iron in the body (hemochromatosis)
+- Deep burns
+- Seizures
+- Drugs that are toxic to the liver, especially alcohol
+- Surgery
+if_low: ''
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'AST Test: MedlinePlus Medical Test'
+  url: https://medlineplus.gov/lab-tests/ast-test/
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

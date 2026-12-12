@@ -1,0 +1,32 @@
+id: bilirubin_total
+canonical_name: Total bilirubin
+aliases:
+- Total Bilirubin
+- Bilirubin Total
+- Bilirubin (Total)
+- T. Bilirubin
+- Serum Bilirubin Total
+category: liver
+unit_variants:
+- mg/dL
+- µmol/L
+what_it_measures: Bilirubin is a yellowish pigment in bile, a fluid made by the liver. It is left
+  over when old red blood cells are broken down, and the liver processes it so the body can remove it
+  in stool. This test measures bilirubin in the blood and is most often ordered when someone has jaundice
+  or a liver or gallbladder problem is suspected.
+if_high_common_reasons:
+- Faster breakdown of red blood cells, such as hemolytic anemia, erythroblastosis fetalis, or transfusion
+  reactions
+- Liver conditions such as cirrhosis or hepatitis
+- Conditions where the liver does not process bilirubin normally, such as Gilbert disease
+- Gallbladder or bile duct problems, such as gallstones, narrowing of a bile duct (biliary stricture),
+  or cancer of the pancreas or gallbladder
+if_low: ''
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Bilirubin blood test: MedlinePlus Medical Encyclopedia'
+  url: https://medlineplus.gov/ency/article/003479.htm
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

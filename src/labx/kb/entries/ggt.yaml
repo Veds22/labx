@@ -1,0 +1,31 @@
+id: ggt
+canonical_name: Gamma-glutamyl transferase
+aliases:
+- GGT
+- GGTP
+- Gamma GT
+- Gamma Glutamyl Transferase
+- Gamma-Glutamyl Transpeptidase
+category: liver
+unit_variants:
+- U/L
+- IU/L
+what_it_measures: GGT is an enzyme found throughout the body but mainly in the liver. This test measures
+  how much GGT is in the blood.
+if_high_common_reasons:
+- Inflammation of the liver (hepatitis)
+- Scarring of the liver (cirrhosis)
+- Alcohol use disorder
+- Inflammation of the pancreas (pancreatitis)
+- Diabetes
+- Heart failure
+- Side effects of a medicine
+if_low: ''
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Gamma-glutamyl Transferase (GGT) Test: MedlinePlus Medical Test'
+  url: https://medlineplus.gov/lab-tests/gamma-glutamyl-transferase-ggt-test/
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11

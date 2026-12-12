@@ -1,0 +1,34 @@
+id: alt
+canonical_name: Alanine aminotransferase
+aliases:
+- SGPT
+- ALT
+- ALT (SGPT)
+- S.G.P.T.
+- Alanine Transaminase
+category: liver
+unit_variants:
+- U/L
+- IU/L
+what_it_measures: ALT is an enzyme found at high levels in the liver. This blood test measures how
+  much ALT is in the blood and is usually done together with other liver tests.
+if_high_common_reasons:
+- Scarring of the liver (cirrhosis)
+- Death of liver tissue
+- Inflammation of the liver (hepatitis)
+- Too much iron in the body (hemochromatosis)
+- Too much fat in the liver (fatty liver)
+- Reduced blood flow to the liver (liver ischemia)
+- A liver tumor or cancer
+- Medicines or substances that are toxic to the liver, such as alcohol or acetaminophen
+- Mononucleosis
+- Inflammation of the pancreas (pancreatitis)
+if_low: ''
+urgent_flags: ''
+questions_for_doctor: []
+sources:
+- title: 'Alanine transaminase (ALT) blood test: MedlinePlus Medical Encyclopedia'
+  url: https://medlineplus.gov/ency/article/003473.htm
+  accessed: 2026-12-11
+reviewed_by: null
+last_verified: 2026-12-11
