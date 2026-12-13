@@ -3,54 +3,184 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 
-from labx.config import DB_PATH
-from labx.models import FamilyMember, Result
+from labx.config import DB_PATH, TEST_IDS
+from labx.models import FamilyMember, Result, Tier
+
+SOURCES = ("pdf", "manual")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS family_member (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    relation TEXT,
+    sex TEXT,
+    dob TEXT
+);
+CREATE TABLE IF NOT EXISTS report (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES family_member(id) ON DELETE CASCADE,
+    report_date TEXT NOT NULL,
+    lab_name TEXT,
+    source TEXT NOT NULL CHECK (source IN ('pdf', 'manual'))
+);
+CREATE TABLE IF NOT EXISTS result (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id INTEGER NOT NULL REFERENCES report(id) ON DELETE CASCADE,
+    test_id TEXT NOT NULL,
+    value REAL NOT NULL,
+    unit TEXT,
+    ref_low REAL,
+    ref_high REAL,
+    tier TEXT NOT NULL,
+    confirmed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (report_id, test_id)
+);
+CREATE INDEX IF NOT EXISTS idx_report_member_date ON report (member_id, report_date);
+"""
 
 
-def connect(path: Path = DB_PATH) -> sqlite3.Connection:
-    """Open a SQLite connection with foreign keys enabled and rows as dicts."""
-    raise NotImplementedError
+def connect(path: Path | str = DB_PATH) -> sqlite3.Connection:
+    """Open a SQLite connection with foreign keys on and rows addressable by name."""
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 def init_db(conn: sqlite3.Connection) -> None:
     """Create the family_member, report and result tables if missing."""
-    raise NotImplementedError
+    conn.executescript(SCHEMA)
+
+
+def _to_member(row: sqlite3.Row) -> FamilyMember:
+    """Convert a family_member row into a FamilyMember model."""
+    return FamilyMember(
+        id=row["id"],
+        name=row["name"],
+        relation=row["relation"],
+        sex=row["sex"],
+        dob=date.fromisoformat(row["dob"]) if row["dob"] else None,
+    )
+
+
+def _to_result(row: sqlite3.Row) -> Result:
+    """Convert a result row into a Result model."""
+    return Result(
+        id=row["id"],
+        report_id=row["report_id"],
+        test_id=row["test_id"],
+        value=row["value"],
+        unit=row["unit"],
+        ref_low=row["ref_low"],
+        ref_high=row["ref_high"],
+        tier=Tier(row["tier"]),
+        confirmed=bool(row["confirmed"]),
+    )
 
 
 def add_member(conn: sqlite3.Connection, member: FamilyMember) -> int:
     """Insert a family member and return the new id."""
-    raise NotImplementedError
+    name = member.name.strip()
+    if not name:
+        raise ValueError("name is required")
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO family_member (name, relation, sex, dob) VALUES (?, ?, ?, ?)",
+            (name, member.relation, member.sex, member.dob.isoformat() if member.dob else None),
+        )
+    return int(cur.lastrowid)
 
 
 def list_members(conn: sqlite3.Connection) -> list[FamilyMember]:
-    """Return all family members."""
-    raise NotImplementedError
+    """Return all family members ordered by name."""
+    rows = conn.execute("SELECT * FROM family_member ORDER BY name COLLATE NOCASE, id").fetchall()
+    return [_to_member(row) for row in rows]
 
 
 def delete_member(conn: sqlite3.Connection, member_id: int) -> None:
     """Delete a member and cascade to their reports and results."""
-    raise NotImplementedError
+    with conn:
+        conn.execute("DELETE FROM family_member WHERE id = ?", (member_id,))
 
 
 def add_report(
     conn: sqlite3.Connection,
     member_id: int,
-    report_date: str,
+    report_date: date,
     lab_name: str | None,
     source: str,
     results: list[Result],
 ) -> int:
-    """Insert a report and its confirmed results, returning the report id."""
-    raise NotImplementedError
+    """Insert a report with its confirmed, classified results and return the report id."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}")
+    if not results:
+        raise ValueError("a report needs at least one result")
+    for result in results:
+        if result.test_id not in TEST_IDS:
+            raise ValueError(f"unknown test_id: {result.test_id!r}")
+        if not result.confirmed:
+            raise ValueError("results must be confirmed by the user before saving")
+        if result.tier is None:
+            raise ValueError("results must be classified before saving")
+
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO report (member_id, report_date, lab_name, source) VALUES (?, ?, ?, ?)",
+            (member_id, report_date.isoformat(), lab_name, source),
+        )
+        report_id = int(cur.lastrowid)
+        conn.executemany(
+            "INSERT INTO result (report_id, test_id, value, unit, ref_low, ref_high, tier, "
+            "confirmed) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+            [
+                (report_id, r.test_id, r.value, r.unit, r.ref_low, r.ref_high, r.tier.value)
+                for r in results
+            ],
+        )
+    return report_id
 
 
 def delete_report(conn: sqlite3.Connection, report_id: int) -> None:
     """Delete a report and its results."""
-    raise NotImplementedError
+    with conn:
+        conn.execute("DELETE FROM report WHERE id = ?", (report_id,))
+
+
+def list_reports(conn: sqlite3.Connection, member_id: int) -> list[dict]:
+    """Return a member's reports, newest first, with a result count."""
+    rows = conn.execute(
+        "SELECT r.id, r.report_date, r.lab_name, r.source, COUNT(res.id) AS n_results "
+        "FROM report r LEFT JOIN result res ON res.report_id = r.id "
+        "WHERE r.member_id = ? GROUP BY r.id ORDER BY r.report_date DESC, r.id DESC",
+        (member_id,),
+    ).fetchall()
+    return [{**dict(row), "report_date": date.fromisoformat(row["report_date"])} for row in rows]
+
+
+def get_report_results(conn: sqlite3.Connection, report_id: int) -> list[Result]:
+    """Return the stored results of one report."""
+    rows = conn.execute(
+        "SELECT * FROM result WHERE report_id = ? ORDER BY id", (report_id,)
+    ).fetchall()
+    return [_to_result(row) for row in rows]
 
 
 def get_history(conn: sqlite3.Connection, member_id: int, test_id: str) -> list[dict]:
-    """Return a member's values for one test by report date, with stored ranges."""
-    raise NotImplementedError
+    """Return a member's values for one test by report date, with each report's own range."""
+    rows = conn.execute(
+        "SELECT r.id AS report_id, r.report_date, r.lab_name, res.value, res.unit, "
+        "res.ref_low, res.ref_high, res.tier "
+        "FROM result res JOIN report r ON r.id = res.report_id "
+        "WHERE r.member_id = ? AND res.test_id = ? ORDER BY r.report_date, r.id",
+        (member_id, test_id),
+    ).fetchall()
+    return [
+        {**dict(row), "report_date": date.fromisoformat(row["report_date"]), "tier": Tier(row["tier"])}
+        for row in rows
+    ]

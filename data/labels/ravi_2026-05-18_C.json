@@ -1,0 +1,65 @@
+{
+  "file": "ravi_2026-05-18_C.pdf",
+  "layout": "C",
+  "member": "Ravi (demo)",
+  "lab_name": "CityCare Labs",
+  "report_date": "2026-05-18",
+  "results": [
+    {
+      "test_id": "alt",
+      "raw_name": "S.G.P.T.",
+      "value": 120,
+      "unit": "U/L",
+      "ref_low": null,
+      "ref_high": 40
+    },
+    {
+      "test_id": "ast",
+      "raw_name": "S.G.O.T.",
+      "value": 90,
+      "unit": "U/L",
+      "ref_low": null,
+      "ref_high": 40
+    },
+    {
+      "test_id": "alp",
+      "raw_name": "ALKP",
+      "value": 180,
+      "unit": "U/L",
+      "ref_low": null,
+      "ref_high": 120
+    },
+    {
+      "test_id": "bilirubin_total",
+      "raw_name": "T. Bilirubin",
+      "value": 2.0,
+      "unit": "mg/dL",
+      "ref_low": 0.1,
+      "ref_high": 1.2
+    },
+    {
+      "test_id": "albumin",
+      "raw_name": "ALB",
+      "value": 3.1,
+      "unit": "g/dL",
+      "ref_low": 3.5,
+      "ref_high": 5.2
+    },
+    {
+      "test_id": "total_protein",
+      "raw_name": "TP",
+      "value": 6.2,
+      "unit": "g/dL",
+      "ref_low": 6.4,
+      "ref_high": 8.3
+    },
+    {
+      "test_id": "ggt",
+      "raw_name": "GGTP",
+      "value": 110,
+      "unit": "U/L",
+      "ref_low": null,
+      "ref_high": 55
+    }
+  ]
+}

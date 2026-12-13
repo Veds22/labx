@@ -1,0 +1,73 @@
+{
+  "file": "asha_2026-10-20_A.pdf",
+  "layout": "A",
+  "member": "Asha (demo)",
+  "lab_name": "Sunrise Diagnostics",
+  "report_date": "2026-10-20",
+  "results": [
+    {
+      "test_id": "alt",
+      "raw_name": "ALT (SGPT)",
+      "value": 36,
+      "unit": "U/L",
+      "ref_low": 0,
+      "ref_high": 40
+    },
+    {
+      "test_id": "ast",
+      "raw_name": "AST (SGOT)",
+      "value": 30,
+      "unit": "U/L",
+      "ref_low": 0,
+      "ref_high": 40
+    },
+    {
+      "test_id": "alp",
+      "raw_name": "Alkaline Phosphatase (ALP)",
+      "value": 98,
+      "unit": "U/L",
+      "ref_low": 44,
+      "ref_high": 147
+    },
+    {
+      "test_id": "bilirubin_total",
+      "raw_name": "Bilirubin Total",
+      "value": 0.9,
+      "unit": "mg/dL",
+      "ref_low": 0.3,
+      "ref_high": 1.2
+    },
+    {
+      "test_id": "bilirubin_direct",
+      "raw_name": "Bilirubin Direct",
+      "value": 0.2,
+      "unit": "mg/dL",
+      "ref_low": 0.0,
+      "ref_high": 0.3
+    },
+    {
+      "test_id": "albumin",
+      "raw_name": "Albumin",
+      "value": 3.8,
+      "unit": "g/dL",
+      "ref_low": 3.5,
+      "ref_high": 5.0
+    },
+    {
+      "test_id": "total_protein",
+      "raw_name": "Total Protein",
+      "value": 7.1,
+      "unit": "g/dL",
+      "ref_low": 6.0,
+      "ref_high": 8.3
+    },
+    {
+      "test_id": "ggt",
+      "raw_name": "GGT",
+      "value": 35,
+      "unit": "U/L",
+      "ref_low": 0,
+      "ref_high": 60
+    }
+  ]
+}

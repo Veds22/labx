@@ -1,0 +1,53 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 971 >>
+stream
+BT /F3 10 Tf 50 740 Td (METRO PATH LAB) Tj ET
+BT /F3 10 Tf 50 724 Td (LFT REPORT \(synthetic demo data\)) Tj ET
+BT /F3 10 Tf 50 708 Td (Date: 2026-02-02) Tj ET
+BT /F3 10 Tf 50 692 Td (Patient: Demo Patient) Tj ET
+BT /F3 10 Tf 50 676 Td () Tj ET
+BT /F3 10 Tf 50 660 Td (TEST                   RESULT UNIT   REFERENCE) Tj ET
+BT /F3 10 Tf 50 644 Td (ALT                       150 IU/L   Ref: 7 - 35) Tj ET
+BT /F3 10 Tf 50 628 Td (AST                       120 IU/L   Ref: 8 - 33) Tj ET
+BT /F3 10 Tf 50 612 Td (ALP                       210 IU/L   Ref: 40 - 130) Tj ET
+BT /F3 10 Tf 50 596 Td (Total Bilirubin           2.4 mg/dL  Ref: 0.2 - 1.1) Tj ET
+BT /F3 10 Tf 50 580 Td (Direct Bilirubin          0.9 mg/dL  Ref: 0 - 0.25) Tj ET
+BT /F3 10 Tf 50 564 Td (Serum Albumin              30 g/L    Ref: 34 - 54) Tj ET
+BT /F3 10 Tf 50 548 Td (Serum Total Protein        62 g/L    Ref: 60 - 80) Tj ET
+BT /F3 10 Tf 50 532 Td (Gamma GT                  140 IU/L   Ref: 5 - 40) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000261 00000 n 
+0000001283 00000 n 
+0000001380 00000 n 
+0000001482 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1577
+%%EOF
