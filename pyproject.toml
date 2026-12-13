@@ -5,6 +5,7 @@ description = "Lab Report Explainer: informational-only LFT report explainer for
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "fastmcp>=4.2.9",
     "groq",
     "langgraph",
     "pdfplumber",

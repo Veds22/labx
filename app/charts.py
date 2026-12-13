@@ -151,7 +151,9 @@ def summary_figure(histories: dict[str, list[dict]], names: dict[str, str]) -> g
             go.Scatter(x=[None], y=[None], mode="markers", marker={"color": color, "size": 10}, name=tier),
             row=1, col=1,
         )  # fmt: skip
-    fig.update_layout(height=460, legend={"orientation": "h"}, margin={"l": 10, "r": 10, "t": 40, "b": 10})
+    fig.update_layout(
+        height=460, legend={"orientation": "h"}, margin={"l": 10, "r": 10, "t": 40, "b": 10}
+    )
     return fig
 
 

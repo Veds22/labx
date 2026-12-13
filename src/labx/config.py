@@ -60,3 +60,8 @@ PLAUSIBLE_BOUNDS: dict[str, tuple[float, float]] = {
     "total_protein": (0.0, 15.0),
     "ggt": (0.0, 3000.0),
 }
+
+# --- Agent (follow-up questions) ---
+AGENT_MAX_STEPS = 8
+AGENT_MAX_PHRASE_ATTEMPTS = 2
+PLANNER_MODEL = os.getenv("LABX_PLANNER_MODEL", EXPLAIN_MODEL)

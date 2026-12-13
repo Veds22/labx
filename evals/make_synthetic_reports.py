@@ -146,10 +146,17 @@ def _render_a(report: dict, rows: list[dict]) -> list[Line]:
     xs = (50, 280, 350, 420)
     lines = _header(report)
     y = 650
-    lines += [(x, y, head, "F2", 10) for x, head in zip(xs, ("Test", "Result", "Unit", "Reference Range"))]
+    lines += [
+        (x, y, head, "F2", 10) for x, head in zip(xs, ("Test", "Result", "Unit", "Reference Range"))
+    ]
     for row in rows:
         y -= 22
-        cells = (row["raw_name"], _fmt(row["value"]), row["unit"], _range_text(row["ref_low"], row["ref_high"]))
+        cells = (
+            row["raw_name"],
+            _fmt(row["value"]),
+            row["unit"],
+            _range_text(row["ref_low"], row["ref_high"]),
+        )
         lines += [(x, y, text, "F1", 10) for x, text in zip(xs, cells)]
     return lines
 
@@ -178,7 +185,10 @@ def _render_c(report: dict, rows: list[dict]) -> list[Line]:
     xs = (50, 250, 330, 380)
     lines = _header(report)
     y = 650
-    lines += [(x, y, head, "F2", 10) for x, head in zip(xs, ("Test", "Value (unit)", "Flag", "Normal Range"))]
+    lines += [
+        (x, y, head, "F2", 10)
+        for x, head in zip(xs, ("Test", "Value (unit)", "Flag", "Normal Range"))
+    ]
     for row in rows:
         y -= 22
         flag = ""
@@ -232,11 +242,16 @@ def build_pdf(lines: list[Line]) -> bytes:
     out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
     for offset in offsets:
         out += b"%010d 00000 n \n" % offset
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1,
+        xref,
+    )
     return bytes(out)
 
 
-def main(out_dir: Path = config.SYNTHETIC_REPORTS_DIR, labels_dir: Path = config.LABELS_DIR) -> list[Path]:
+def main(
+    out_dir: Path = config.SYNTHETIC_REPORTS_DIR, labels_dir: Path = config.LABELS_DIR
+) -> list[Path]:
     """Write every synthetic PDF and its label JSON, returning the PDF paths."""
     out_dir.mkdir(parents=True, exist_ok=True)
     labels_dir.mkdir(parents=True, exist_ok=True)
@@ -254,7 +269,9 @@ def main(out_dir: Path = config.SYNTHETIC_REPORTS_DIR, labels_dir: Path = config
             "report_date": report["date"],
             "results": rows,
         }
-        (labels_dir / f"{stem}.json").write_text(json.dumps(label, indent=2) + "\n", encoding="utf-8")
+        (labels_dir / f"{stem}.json").write_text(
+            json.dumps(label, indent=2) + "\n", encoding="utf-8"
+        )
         paths.append(pdf_path)
     return paths
 

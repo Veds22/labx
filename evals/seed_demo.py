@@ -26,7 +26,9 @@ def seed(conn: sqlite3.Connection, labels_dir: Path = config.LABELS_DIR) -> int:
         if name in existing:
             continue
         if name not in member_ids:
-            member_ids[name] = db.add_member(conn, FamilyMember(name=name, relation=RELATIONS.get(name)))
+            member_ids[name] = db.add_member(
+                conn, FamilyMember(name=name, relation=RELATIONS.get(name))
+            )
         results = [
             Result(
                 test_id=r["test_id"], value=r["value"], unit=r["unit"], ref_low=r["ref_low"],

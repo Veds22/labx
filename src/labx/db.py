@@ -181,6 +181,10 @@ def get_history(conn: sqlite3.Connection, member_id: int, test_id: str) -> list[
         (member_id, test_id),
     ).fetchall()
     return [
-        {**dict(row), "report_date": date.fromisoformat(row["report_date"]), "tier": Tier(row["tier"])}
+        {
+            **dict(row),
+            "report_date": date.fromisoformat(row["report_date"]),
+            "tier": Tier(row["tier"]),
+        }
         for row in rows
     ]

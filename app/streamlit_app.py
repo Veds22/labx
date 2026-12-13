@@ -172,7 +172,9 @@ def save_manual_report(
     if not results:
         st.error("Enter at least one value.")
     elif odd and not allow_odd:
-        st.error(f"These values look implausible: {', '.join(odd)}. Check them or tick the override.")
+        st.error(
+            f"These values look implausible: {', '.join(odd)}. Check them or tick the override."
+        )
     else:
         db.add_report(conn, member_id, report_date, lab_name.strip() or None, "manual", results)
         st.success("Report saved.")
