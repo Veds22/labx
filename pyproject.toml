@@ -7,6 +7,8 @@ requires-python = ">=3.11"
 dependencies = [
     "fastmcp>=4.2.9",
     "groq",
+    "langchain-core>=1.9.4",
+    "langchain-groq>=1.2.1",
     "langgraph",
     "pdfplumber",
     "plotly",

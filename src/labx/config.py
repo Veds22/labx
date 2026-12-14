@@ -15,12 +15,29 @@ KB_ENTRIES_DIR = PACKAGE_DIR / "kb" / "entries"
 DB_PATH = Path(os.getenv("LABX_DB_PATH", ROOT_DIR / "labx.db"))
 LLM_CACHE_DIR = ROOT_DIR / ".cache" / "llm"
 
+
+def _load_dotenv(path: Path) -> None:
+    """Load KEY=VALUE lines from a .env file into os.environ without overriding existing vars."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip().strip('"').strip("'")
+        if key.strip() and value:
+            os.environ.setdefault(key.strip(), value)
+
+
+_load_dotenv(ROOT_DIR / ".env")
+
 # --- LLM (Groq). Placeholder model ids: verify against the Groq console. ----
-EXTRACTION_MODEL = os.getenv("LABX_EXTRACTION_MODEL", "llama-3.3-70b-versatile")
-EXPLAIN_MODEL = os.getenv("LABX_EXPLAIN_MODEL", "llama-3.3-70b-versatile")
+EXTRACTION_MODEL = os.getenv("LABX_EXTRACTION_MODEL", "openai/gpt-oss-120b")
+EXPLAIN_MODEL = os.getenv("LABX_EXPLAIN_MODEL", "openai/gpt-oss-120b")
 LLM_MAX_RETRIES = 4
 LLM_BACKOFF_SECONDS = 1.5
-LLM_CACHE_ENABLED = os.getenv("LABX_LLM_CACHE", "1") == "1"
+LLM_CACHE_ENABLED = os.getenv("LABX_LLM_CACHE", "0") == "1"
 
 
 def groq_api_key() -> str | None:
@@ -65,3 +82,8 @@ PLAUSIBLE_BOUNDS: dict[str, tuple[float, float]] = {
 AGENT_MAX_STEPS = 8
 AGENT_MAX_PHRASE_ATTEMPTS = 2
 PLANNER_MODEL = os.getenv("LABX_PLANNER_MODEL", EXPLAIN_MODEL)
+
+# --- Extraction (PDF upload) ---
+UPLOAD_MAX_MB = 5
+EXTRACT_MAX_ATTEMPTS = 2
+EXTRACT_MAX_CHARS = 20000

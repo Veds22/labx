@@ -147,7 +147,8 @@ def _render_a(report: dict, rows: list[dict]) -> list[Line]:
     lines = _header(report)
     y = 650
     lines += [
-        (x, y, head, "F2", 10) for x, head in zip(xs, ("Test", "Result", "Unit", "Reference Range"))
+        (x, y, head, "F2", 10)
+        for x, head in zip(xs, ("Test", "Result", "Unit", "Reference Range"), strict=True)
     ]
     for row in rows:
         y -= 22
@@ -157,7 +158,7 @@ def _render_a(report: dict, rows: list[dict]) -> list[Line]:
             row["unit"],
             _range_text(row["ref_low"], row["ref_high"]),
         )
-        lines += [(x, y, text, "F1", 10) for x, text in zip(xs, cells)]
+        lines += [(x, y, text, "F1", 10) for x, text in zip(xs, cells, strict=True)]
     return lines
 
 
@@ -187,7 +188,7 @@ def _render_c(report: dict, rows: list[dict]) -> list[Line]:
     y = 650
     lines += [
         (x, y, head, "F2", 10)
-        for x, head in zip(xs, ("Test", "Value (unit)", "Flag", "Normal Range"))
+        for x, head in zip(xs, ("Test", "Value (unit)", "Flag", "Normal Range"), strict=True)
     ]
     for row in rows:
         y -= 22
@@ -202,7 +203,7 @@ def _render_c(report: dict, rows: list[dict]) -> list[Line]:
             flag,
             _range_text(row["ref_low"], row["ref_high"]),
         )
-        lines += [(x, y, text, "F1", 10) for x, text in zip(xs, cells)]
+        lines += [(x, y, text, "F1", 10) for x, text in zip(xs, cells, strict=True)]
     return lines
 
 
@@ -229,7 +230,8 @@ def build_pdf(lines: list[Line]) -> bytes:
         f"/Resources << /Font << {refs} >> >> >>".encode(),
         b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
         *(
-            f"<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>".encode()
+            f"<< /Type /Font /Subtype /Type1 /BaseFont /{name} "
+            f"/Encoding /WinAnsiEncoding >>".encode()
             for name in FONTS.values()
         ),
     ]

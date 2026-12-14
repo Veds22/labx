@@ -7,11 +7,14 @@ from datetime import date
 
 import streamlit as st
 
+from agent_chat import chat_tab
+from charts import trends_tab
 from labx import db
 from labx.classify import classify_value, is_plausible
 from labx.config import TEST_IDS
 from labx.kb.loader import load_entries
 from labx.models import FamilyMember, Result, Tier
+from upload_review import upload_tab
 
 DISCLAIMER = "Informational only. Not a diagnosis. Talk to your doctor about your results."
 RELATIONS = ["Self", "Spouse", "Parent", "Child", "Sibling", "Other"]
@@ -116,7 +119,9 @@ def manual_entry_form(conn: sqlite3.Connection, member_id: int) -> None:
         lab_name = c2.text_input("Lab name (optional)")
         st.caption("Enter each value with the reference range printed on your report.")
         header = st.columns([2, 1, 1, 1, 1])
-        for col, title in zip(header, ["Test", "Value", "Unit", "Range low", "Range high"]):
+        for col, title in zip(
+            header, ["Test", "Value", "Unit", "Range low", "Range high"], strict=True
+        ):
             col.caption(title)
         for test_id in TEST_IDS:
             entry = kb.get(test_id, {})
@@ -214,11 +219,19 @@ def main() -> None:
         if member_id is None:
             st.info("Add a family member in the sidebar to begin.")
             return
-        tab_add, tab_reports = st.tabs(["Add report (manual)", "Saved reports"])
+        tab_upload, tab_add, tab_reports, tab_trends, tab_ask = st.tabs(
+            ["Upload PDF", "Add report (manual)", "Saved reports", "Trends", "Ask"]
+        )
+        with tab_upload:
+            upload_tab(conn, member_id)
         with tab_add:
             manual_entry_form(conn, member_id)
         with tab_reports:
             saved_reports(conn, member_id)
+        with tab_trends:
+            trends_tab(conn, member_id)
+        with tab_ask:
+            chat_tab(conn, member_id)
     finally:
         conn.close()
 

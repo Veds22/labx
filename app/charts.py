@@ -148,7 +148,9 @@ def summary_figure(histories: dict[str, list[dict]], names: dict[str, str]) -> g
         )  # fmt: skip
     for tier, color in TIER_COLORS.items():
         fig.add_trace(
-            go.Scatter(x=[None], y=[None], mode="markers", marker={"color": color, "size": 10}, name=tier),
+            go.Scatter(
+                x=[None], y=[None], mode="markers", marker={"color": color, "size": 10}, name=tier
+            ),
             row=1, col=1,
         )  # fmt: skip
     fig.update_layout(
