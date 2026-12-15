@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import type { ChatReply } from "../types";
+
+const EXAMPLES = [
+  "What was my latest ALT?",
+  "What does my albumin mean and how has it changed?",
+  "Give me an overview",
+  "What should I ask my doctor?",
+];
+const MODE_TEXT: Record<string, string> = {
+  direct: "Straightforward question: ran one lookup.",
+  decomposed: "Compound question: split into simple steps.",
+  ai_planned: "Unusual question: the AI planned the steps, the same safe tools ran them.",
+  asked: "More information was needed, so I asked.",
+  refused: "Not something I can answer; I gave the standard reply.",
+};
+
+type Msg = { role: "user" | "assistant"; text: string; reply?: ChatReply };
+
+interface Props {
+  memberId: number;
+  aiAvailable: boolean;
+}
+
+// Chat tab: ask in plain language; the agent answers, splits the question up, or asks back.
+export default function Chat({ memberId, aiAvailable }: Props) {
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [prior, setPrior] = useState<{ intents: string[]; tests: string[] }>({ intents: [], tests: [] });
+  const [draft, setDraft] = useState("");
+  const [useAi, setUseAi] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+
+  // Reset the conversation when the selected person changes.
+  useEffect(() => {
+    setMessages([]);
+    setPrior({ intents: [], tests: [] });
+  }, [memberId]);
+  // Keep the newest message in view.
+  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [messages, busy]);
+
+  // Send a question, then append the user and assistant messages and remember context for follow-ups.
+  async function send(question: string) {
+    const q = question.trim();
+    if (!q || busy) return;
+    setDraft("");
+    setBusy(true);
+    setMessages((m) => [...m, { role: "user", text: q }]);
+    try {
+      const reply = await api.chat(memberId, { question: q, use_ai: useAi && aiAvailable, prior_intents: prior.intents, prior_tests: prior.tests });
+      if (reply.kind !== "refuse") setPrior({ intents: reply.intents, tests: reply.tests });
+      setMessages((m) => [...m, { role: "assistant", text: reply.text, reply }]);
+    } catch (err) {
+      setMessages((m) => [...m, { role: "assistant", text: `Something went wrong: ${(err as Error).message}` }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const last = messages[messages.length - 1]?.reply;
+
+  return (
+    <div className="flex h-[70vh] flex-col rounded-lg border border-line bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-muted">
+        <span>Answers come from your saved results and the sourced KB. Informational only.</span>
+        <div className="flex items-center gap-3">
+          <label className={`flex items-center gap-1.5 ${aiAvailable ? "" : "opacity-50"}`} title="Sends your question and values to Groq">
+            <input type="checkbox" disabled={!aiAvailable} checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
+            Use AI wording (sends data to Groq)
+          </label>
+          <button className="underline" onClick={() => { setMessages([]); setPrior({ intents: [], tests: [] }); }}>Clear chat</button>
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-3 overflow-y-auto p-4">
+        {messages.length === 0 && (
+          <div>
+            <p className="mb-2 text-sm text-muted">Try one of these:</p>
+            <div className="flex flex-wrap gap-2">
+              {EXAMPLES.map((ex) => (
+                <button key={ex} onClick={() => send(ex)} className="rounded-full border border-line px-3 py-1.5 text-sm hover:border-brand">{ex}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {messages.map((m, i) => (
+          <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${m.role === "user" ? "bg-brand text-white" : "bg-paper"}`}>
+              {m.text}
+              {m.reply && (
+                <details className="mt-2 text-xs text-muted">
+                  <summary className="cursor-pointer">How I handled this</summary>
+                  <p className="mt-1">{MODE_TEXT[m.reply.mode] ?? m.reply.mode}</p>
+                  {m.reply.steps.length > 0 && <p>Steps: {m.reply.steps.join(", ")}</p>}
+                  {m.reply.ai_used && <p>The wording was rewritten by AI and passed the safety check.</p>}
+                  <p className="mt-1">{m.reply.trace.join(" → ")}</p>
+                </details>
+              )}
+            </div>
+          </div>
+        ))}
+        {last?.kind === "ask" && last.options.length > 0 && (
+          <div>
+            <p className="mb-2 text-sm text-muted">Pick one:</p>
+            <div className="flex flex-wrap gap-2">
+              {last.options.map((o) => (
+                <button key={o} onClick={() => send(o)} className="rounded-full border border-line px-3 py-1.5 text-sm hover:border-brand">{o}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {busy && <p className="text-sm text-muted">Thinking…</p>}
+        <div ref={end} />
+      </div>
+
+      <form onSubmit={(e) => { e.preventDefault(); send(draft); }} className="flex gap-2 border-t border-line p-3">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Ask about your results"
+          className="flex-1 rounded-md border border-line px-3 py-2 text-sm outline-none focus:border-brand"
+        />
+        <button disabled={busy || !draft.trim()} className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Send</button>
+      </form>
+    </div>
+  );
+}
