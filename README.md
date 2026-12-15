@@ -191,3 +191,11 @@ Hindi and voice input, Telegram or WhatsApp bot, OCR for phone photos, Postgres,
 ## License and disclaimer
 
 Informational only. Not medical advice, not a diagnosis, not a substitute for a doctor.
+## Doctor insights, chats and AI guardrails
+
+- **All-report answers.** Plural wording ("my ALT results") and "across all reports" questions use every saved report. A single-value answer says it is the most recent of N reports.
+- **Clinician summary tab.** A data-only summary across all reports (first, latest, min, max, out-of-range count, movement toward or away from each report's own range), downloadable as Markdown. It draws no clinical conclusions.
+- **Chats.** Stored as person, then chat, then messages, and deleted with the person. Follow-up context is restored from the database.
+- **AI guardrails (when "Use AI" is on).** Regex guard, then an LLM scope classifier (diagnosis, medication, advice and off-topic questions get a fixed redirect and no data is read), then allowlisted read-only tools, then AI wording that must pass number, tier and safety checks plus a second-model judge. Any failure falls back to the template answer.
+- **Memory (opt-in).** A short note of question topics per person. It is rejected if it contains digits, diagnosis, medicine mentions, reassurance or fails the judge, and it is wiped with the person or with Clear notes.
+- **Why no RAG for results.** Patient values are exact structured data, so they come from SQL tools. Retrieval is only worth adding later for a much larger KB.

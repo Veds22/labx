@@ -11,7 +11,9 @@ from labx.classify import classify_value as _classify
 from labx.classify import is_plausible
 from labx.kb.loader import load_entries
 from labx.kb.loader import lookup_test as _lookup
-from labx.tools import ABNORMAL
+from labx.clinician import build_summary
+from labx.tools import ABNORMAL, ToolContext
+from labx.tools import insights as _insights
 
 INSTRUCTIONS = (
     "Informational lookups for family liver function test reports. Tools never diagnose, "
@@ -105,10 +107,56 @@ def get_history(member_id: int, test_id: str) -> dict:
     return {"member_id": member_id, "test_id": test_id, "points": points, "count": len(points)}
 
 
+def _member(conn, member_id: int):
+    """Return the family member with this id, or None."""
+    return next((m for m in db.list_members(conn) if m.id == member_id), None)
+
+
+def list_reports(member_id: int) -> dict:
+    """List a member's saved reports (date, lab, source, result count), newest first."""
+    conn = _connect()
+    try:
+        if _member(conn, member_id) is None:
+            return {"error": f"unknown member_id {member_id!r}"}
+        rows = db.list_reports(conn, member_id)
+    finally:
+        conn.close()
+    reports = [{**r, "report_date": r["report_date"].isoformat()} for r in rows]
+    return {"member_id": member_id, "reports": reports, "count": len(reports)}
+
+
+def get_insights(member_id: int) -> dict:
+    """Return per-test change across ALL saved reports, each judged against its own range."""
+    conn = _connect()
+    try:
+        if _member(conn, member_id) is None:
+            return {"error": f"unknown member_id {member_id!r}"}
+        fact = _insights(ToolContext(conn, member_id, load_entries()))
+    finally:
+        conn.close()
+    return {**fact, "member_id": member_id, "note": "Data summary only. Not a diagnosis."}
+
+
+def get_summary(member_id: int) -> dict:
+    """Return a one-page data-only Markdown summary of all of a member's reports."""
+    conn = _connect()
+    try:
+        member = _member(conn, member_id)
+        if member is None:
+            return {"error": f"unknown member_id {member_id!r}"}
+        text = build_summary(conn, member, load_entries())
+    finally:
+        conn.close()
+    return {"member_id": member_id, "markdown": text}
+
+
 def build_server() -> FastMCP:
     """Create the FastMCP server with the read-only tools registered."""
     server = FastMCP("labx", instructions=INSTRUCTIONS)
-    for fn in (lookup_test, classify_value, list_family_members, get_history):
+    for fn in (
+        lookup_test, classify_value, list_family_members, get_history,
+        list_reports, get_insights, get_summary,
+    ):
         server.tool(fn)
     return server
 

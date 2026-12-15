@@ -58,6 +58,12 @@ INTENT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"|prepare\s+for\s+(?:my\s+)?(?:appointment|visit))\b"
     ),
 }
+INTENT_PATTERNS["insights"] = _rx(
+    r"\b(?:insights?|across\s+(?:all\s+)?(?:the\s+)?reports?|all\s+(?:my\s+|the\s+|their\s+)?reports?"
+    r"|every\s+report|each\s+report|how\s+is\s+(?:the\s+|my\s+)?patient"
+    r"|patient(?:'s)?\s+(?:progress|performance|performing)|overall\s+(?:progress|trend)"
+    r"|progress\s+(?:so\s+far|overall))\b"
+)
 _ABNORMAL = _rx(
     r"\b(?:abnormal|out\s+of\s+range|outside\s+(?:the\s+)?range|flagged"
     r"|anything\s+(?:wrong|high|low|off)|any\s+(?:problems?|issues?))\b"
@@ -69,6 +75,7 @@ _WORRIED = _rx(
 )
 _PERSONAL = _rx(r"\b(?:my|mine|me|i|our)\b")
 _PRONOUN = _rx(r"\b(?:it|its|this|that|these|those|them)\b")
+_PLURAL = _rx(r"\b(?:results|values|readings|reports)\b")
 _DEFINITIONAL = _rx(r"^\s*(?:what|whats|what's)\b")
 
 _TOKEN = re.compile(r"[a-z0-9]+(?:[.\-/][a-z0-9]+)*")
@@ -176,6 +183,13 @@ def parse_question(
         notes.append("Continuing with the same test as before.")
 
     intents = _intents_in(text)
+    if "insights" in intents:  # "all reports" wording: summarise, or trend a named test
+        drop = {"overview", "latest"} | (set() if tests else {"trend"})
+        intents = [i for i in intents if i not in drop]
+        if tests:
+            intents = ["trend" if i == "insights" else i for i in intents]
+    elif tests and "latest" in intents and "trend" not in intents and _PLURAL.search(text):
+        intents = ["trend" if i == "latest" else i for i in intents]  # plural = many reports
     if _ABNORMAL.search(text):
         intents.append("latest" if tests else "overview")
     worried = bool(_WORRIED.search(text))

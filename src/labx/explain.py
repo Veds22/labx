@@ -13,7 +13,7 @@ TIER_TEXT = {
     "see_doctor_promptly": "see a doctor promptly",
     "unknown_range": "unknown range",
 }
-_DATA_KINDS = ("latest", "trend", "overview", "doctor_questions")
+_DATA_KINDS = ("latest", "trend", "overview", "doctor_questions", "insights")
 
 
 def _value(value: float, unit: str | None) -> str:
@@ -46,10 +46,16 @@ def _latest(fact: dict) -> str:
         )
     rng = _range(fact["ref_low"], fact["ref_high"])
     where = "within" if tier == "normal" else f"{fact['side']}"
-    return (
+    text = (
         f"{name}: {value} on {when}, {where} the range printed on that report ({rng}). "
         f"Tier: {TIER_TEXT[tier]}."
     )
+    if fact.get("n_reports", 1) > 1:
+        text += (
+            f" This is the most recent of {fact['n_reports']} saved reports; "
+            "ask for the trend to see all of them."
+        )
+    return text
 
 
 def _trend(fact: dict) -> str:
@@ -128,12 +134,47 @@ def _questions(fact: dict) -> str:
     )
 
 
+_MOVE_TEXT = {
+    "toward": "moving toward the range printed on its reports",
+    "away": "moving away from the range printed on its reports",
+    "unchanged": "same distance from its range as at the start",
+    "unknown": "no range saved, so movement can't be compared",
+}
+
+
+def _insights(fact: dict) -> str:
+    """Render a data-only summary of every test across all saved reports."""
+    rows = fact["rows"]
+    if not rows:
+        return "No saved results yet."
+    lines = [
+        f"Summary of up to {fact['n_reports']} saved reports, "
+        f"{fact['first_date']} to {fact['last_date']}:"
+    ]
+    for r in rows:
+        unit = f" {r['unit']}" if r["unit"] else ""
+        if r["movement"] == "single":
+            lines.append(
+                f"- {r['test_name']}: one result, {r['last_value']:g}{unit} "
+                f"({TIER_TEXT[r['last_tier']]})."
+            )
+            continue
+        lines.append(
+            f"- {r['test_name']}: {r['first_value']:g} to {r['last_value']:g}{unit} over "
+            f"{r['n']} reports; {r['n_out_of_range']} of {r['n']} outside the printed range; "
+            f"latest tier {TIER_TEXT[r['last_tier']]}; {_MOVE_TEXT[r['movement']]}."
+        )
+    lines.append("Each result is judged against the range printed on its own report.")
+    return "\n".join(lines)
+
+
 _RENDERERS = {
     "latest": _latest,
     "trend": _trend,
     "explain": _explain,
     "overview": _overview,
     "doctor_questions": _questions,
+    "insights": _insights,
 }
 
 
@@ -157,6 +198,8 @@ def latest_tiers(facts: list[dict]) -> list[str]:
             tiers.append(fact["points"][-1]["tier"])
         elif fact["kind"] == "overview":
             tiers += [r["tier"] for r in fact["rows"] if r["found"]]
+        elif fact["kind"] == "insights":
+            tiers += [r["last_tier"] for r in fact["rows"]]
     return tiers
 
 

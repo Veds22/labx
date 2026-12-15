@@ -11,10 +11,10 @@ from pydantic import BaseModel, model_validator
 from labx import db
 from labx.config import TEST_IDS
 
-ToolName = Literal["latest", "trend", "explain", "overview", "doctor_questions"]
+ToolName = Literal["latest", "trend", "explain", "overview", "doctor_questions", "insights"]
 TOOL_NAMES: tuple[str, ...] = get_args(ToolName)
 PER_TEST_TOOLS = frozenset({"latest", "trend", "explain"})  # need a test_id
-DATA_TOOLS = frozenset({"latest", "trend", "overview", "doctor_questions"})  # need saved reports
+DATA_TOOLS = frozenset({"latest", "trend", "overview", "doctor_questions", "insights"})  # need saved reports
 ABNORMAL = ("mild", "marked", "see_doctor_promptly")
 
 
@@ -85,7 +85,7 @@ def latest(ctx: ToolContext, test_id: str) -> dict:
     if not history:
         return {**base, "found": False}
     point = _point(history[-1])
-    return {**base, "found": True, **point, "side": _side(point)}
+    return {**base, "found": True, **point, "side": _side(point), "n_reports": len(history)}
 
 
 def trend(ctx: ToolContext, test_id: str) -> dict:
@@ -171,6 +171,55 @@ def doctor_questions(ctx: ToolContext) -> dict:
     return {"kind": "doctor_questions", "questions": questions, "n_flagged": len(flagged)}
 
 
+def _deviation(point: dict) -> float | None:
+    """Return how far a value sits outside its own report's range, as a fraction of the limit."""
+    low, high, value = point["ref_low"], point["ref_high"], point["value"]
+    if high and value > high:
+        return (value - high) / high
+    if low and value < low:
+        return (low - value) / low
+    return 0.0 if (low is not None or high is not None) else None
+
+
+def _movement(first: dict, last: dict, n: int) -> str:
+    """Say whether a test moved toward or away from the range printed on its own reports."""
+    d0, d1 = _deviation(first), _deviation(last)
+    if n < 2:
+        return "single"
+    if d0 is None or d1 is None:
+        return "unknown"
+    return "toward" if d1 < d0 else ("away" if d1 > d0 else "unchanged")
+
+
+def insights(ctx: ToolContext) -> dict:
+    """Return per-test change across ALL saved reports, each judged against its own range."""
+    rows: list[dict] = []
+    for test_id in TEST_IDS:
+        history = db.get_history(ctx.conn, ctx.member_id, test_id)
+        if not history:
+            continue
+        points = [_point(row) for row in history]
+        same = [p for p in points if p["unit"] == points[-1]["unit"]]
+        first, last = same[0], same[-1]
+        values = [p["value"] for p in same]
+        rows.append({
+            "test_id": test_id, "test_name": ctx.name(test_id), "n": len(same),
+            "unit": last["unit"], "first_date": first["report_date"],
+            "last_date": last["report_date"], "first_value": first["value"],
+            "last_value": last["value"], "min": min(values), "max": max(values),
+            "movement": _movement(first, last, len(same)),
+            "first_tier": first["tier"], "last_tier": last["tier"],
+            "n_out_of_range": sum(p["tier"] in ABNORMAL for p in same),
+            "n_other_units": len(points) - len(same),
+        })  # fmt: skip
+    return {
+        "kind": "insights", "rows": rows,
+        "n_reports": max((r["n"] for r in rows), default=0),
+        "first_date": min((r["first_date"] for r in rows), default=None),
+        "last_date": max((r["last_date"] for r in rows), default=None),
+    }  # fmt: skip
+
+
 def run_step(ctx: ToolContext, step: Step) -> dict:
     """Run one step and return its facts."""
     if step.tool == "latest":
@@ -181,4 +230,6 @@ def run_step(ctx: ToolContext, step: Step) -> dict:
         return explain(ctx, step.test_id)
     if step.tool == "overview":
         return overview(ctx)
+    if step.tool == "insights":
+        return insights(ctx)
     return doctor_questions(ctx)
