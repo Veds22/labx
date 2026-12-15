@@ -62,3 +62,9 @@ def history_text(messages: list[dict], turns: int = 6, width: int = 300) -> str:
     """Return the last few messages as plain text, as short-term context for the model."""
     lines = [f"{m['role']}: {m['content'][:width]}" for m in messages[-turns:]]
     return "\n".join(lines)
+
+
+def build_context(notes: str | None, messages: list[dict]) -> str:
+    """Combine saved topic notes with the last few turns into one context string."""
+    head = f"Saved notes about what this person asks about: {notes}\n" if notes else ""
+    return head + history_text(messages)

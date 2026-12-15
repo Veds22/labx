@@ -188,3 +188,26 @@ def get_history(conn: sqlite3.Connection, member_id: int, test_id: str) -> list[
         }
         for row in rows
     ]
+
+
+def get_memory(conn: sqlite3.Connection, member_id: int) -> str | None:
+    """Return a member's saved question-topic notes, or None."""
+    row = conn.execute("SELECT summary FROM member_memory WHERE member_id = ?", (member_id,)).fetchone()
+    return row["summary"] if row else None
+
+
+def set_memory(conn: sqlite3.Connection, member_id: int, summary: str) -> None:
+    """Create or replace a member's saved notes."""
+    with conn:
+        conn.execute(
+            "INSERT INTO member_memory (member_id, summary) VALUES (?, ?) "
+            "ON CONFLICT(member_id) DO UPDATE SET summary = excluded.summary, "
+            "updated_at = datetime('now')",
+            (member_id, summary),
+        )
+
+
+def clear_memory(conn: sqlite3.Connection, member_id: int) -> None:
+    """Delete a member's saved notes."""
+    with conn:
+        conn.execute("DELETE FROM member_memory WHERE member_id = ?", (member_id,))
