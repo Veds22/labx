@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { ChatReply } from "../types";
+import type { ChatReply, ChatStreamEvent } from "../types";
 
 const EXAMPLES = [
   "What was my latest ALT?",
@@ -30,15 +30,23 @@ export default function Chat({ memberId, aiAvailable }: Props) {
   const [draft, setDraft] = useState("");
   const [useAi, setUseAi] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [streamStatus, setStreamStatus] = useState("");
   const end = useRef<HTMLDivElement>(null);
 
-  // Reset the conversation when the selected person changes.
-  useEffect(() => {
-    setMessages([]);
-    setPrior({ intents: [], tests: [] });
-  }, [memberId]);
   // Keep the newest message in view.
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [messages, busy]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, busy]);
+
+  function updateLastAssistant(update: (message: Msg) => Msg) {
+    setMessages((current) => {
+      const index = current.length - 1;
+      if (index < 0 || current[index].role !== "assistant") return current;
+      const next = [...current];
+      next[index] = update(current[index]);
+      return next;
+    });
+  }
 
   // Send a question, then append the user and assistant messages and remember context for follow-ups.
   async function send(question: string) {
@@ -46,15 +54,40 @@ export default function Chat({ memberId, aiAvailable }: Props) {
     if (!q || busy) return;
     setDraft("");
     setBusy(true);
-    setMessages((m) => [...m, { role: "user", text: q }]);
+    setStreamStatus("Preparing your answer...");
+    setMessages((m) => [...m, { role: "user", text: q }, { role: "assistant", text: "" }]);
     try {
-      const reply = await api.chat(memberId, { question: q, use_ai: useAi && aiAvailable, prior_intents: prior.intents, prior_tests: prior.tests });
+      const reply = await api.streamChat(
+        memberId,
+        {
+          question: q,
+          use_ai: useAi && aiAvailable,
+          prior_intents: prior.intents,
+          prior_tests: prior.tests,
+        },
+        (event: ChatStreamEvent) => {
+          if (event.type === "status") {
+            setStreamStatus(event.text);
+          } else if (event.type === "chunk") {
+            setStreamStatus("Receiving checked answer...");
+            updateLastAssistant((message) => ({ ...message, text: message.text + event.text }));
+          } else if (event.type === "done") {
+            updateLastAssistant((message) => ({ ...message, text: event.reply.text, reply: event.reply }));
+            setStreamStatus("");
+          }
+        },
+      );
       if (reply.kind !== "refuse") setPrior({ intents: reply.intents, tests: reply.tests });
-      setMessages((m) => [...m, { role: "assistant", text: reply.text, reply }]);
+      updateLastAssistant((message) => ({ ...message, text: reply.text, reply }));
     } catch (err) {
-      setMessages((m) => [...m, { role: "assistant", text: `Something went wrong: ${(err as Error).message}` }]);
+      const message = (err as Error).message;
+      updateLastAssistant((current) => ({
+        ...current,
+        text: current.text ? `${current.text}\n\nResponse interrupted: ${message}` : `Something went wrong: ${message}`,
+      }));
     } finally {
       setBusy(false);
+      setStreamStatus("");
     }
   }
 
@@ -69,7 +102,13 @@ export default function Chat({ memberId, aiAvailable }: Props) {
             <input type="checkbox" disabled={!aiAvailable} checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
             Use AI wording (sends data to Groq)
           </label>
-          <button className="underline" onClick={() => { setMessages([]); setPrior({ intents: [], tests: [] }); }}>Clear chat</button>
+          <button
+            className="underline disabled:opacity-50"
+            disabled={busy}
+            onClick={() => { setMessages([]); setPrior({ intents: [], tests: [] }); }}
+          >
+            Clear chat
+          </button>
         </div>
       </div>
 
@@ -110,7 +149,7 @@ export default function Chat({ memberId, aiAvailable }: Props) {
             </div>
           </div>
         )}
-        {busy && <p className="text-sm text-muted">Thinking…</p>}
+        {busy && <p role="status" aria-live="polite" className="text-sm text-muted">{streamStatus || "Working..."}</p>}
         <div ref={end} />
       </div>
 

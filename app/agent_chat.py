@@ -6,8 +6,8 @@ import sqlite3
 
 import streamlit as st
 
-from labx import db
-from labx.chat_store import history_text, prior_context, reply_from_meta, reply_to_meta
+from labx import db, memory
+from labx.chat_store import build_context, prior_context, reply_from_meta, reply_to_meta
 from labx.config import groq_api_key
 from labx.graph import AgentReply, ask_agent
 
@@ -65,10 +65,14 @@ def _run(
         chat_id = db.create_chat(conn, member_id)
         st.session_state[_chat_key(member_id)] = chat_id
     messages = db.list_messages(conn, chat_id)
+    if use_ai:
+        memory.update_chat_summary(conn, chat_id)
+    summary = db.get_chat_summary(conn, chat_id)
     prior = prior_context(messages)
     reply = ask_agent(
         conn, member_id, prompt, use_ai=use_ai,
-        prior_intents=prior["intents"], prior_tests=prior["tests"], history=history_text(messages),
+        prior_intents=prior["intents"], prior_tests=prior["tests"],
+        history=build_context(summary["summary"] if summary else None, messages),
     )  # fmt: skip
     if not messages:
         db.rename_chat(conn, chat_id, prompt[:40])
@@ -104,10 +108,14 @@ def chat_tab(conn: sqlite3.Connection, member_id: int | None) -> None:
     )
     use_ai = st.checkbox(
         "Use AI for harder questions and friendlier wording "
-        "(sends your question and values to Groq)",
+        "(sends your question, values and chat context to Groq)",
         key="agent_use_ai",
         disabled=not groq_api_key(),
-        help="Off by default. Answers always come from your saved results and the sourced KB.",
+        help=(
+            "Off by default. When enabled, recent messages and a summary of older messages in "
+            "this chat may be sent to Groq. Answers always come from your saved results and "
+            "the sourced KB."
+        ),
     ) and bool(groq_api_key())
 
     chat_id = _sidebar_chats(conn, member_id)

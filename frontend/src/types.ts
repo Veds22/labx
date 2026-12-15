@@ -56,6 +56,28 @@ export interface ResultInput {
   ref_high: number | null;
 }
 
+export interface ExtractedResult {
+  raw_name: string;
+  test_id: string | null;
+  value: number | null;
+  unit: string | null;
+  ref_low: number | null;
+  ref_high: number | null;
+  low_confidence: boolean;
+}
+
+export interface ExtractedReport {
+  report_date: string | null;
+  lab_name: string | null;
+  results: ExtractedResult[];
+}
+
+export interface PdfExtraction {
+  report: ExtractedReport | null;
+  error: string | null;
+  trace: string[];
+}
+
 export interface ChatReply {
   kind: "answer" | "ask" | "refuse";
   text: string;
@@ -68,3 +90,9 @@ export interface ChatReply {
   ai_used: boolean;
   trace: string[];
 }
+
+export type ChatStreamEvent =
+  | { type: "status"; text: string }
+  | { type: "chunk"; text: string }
+  | { type: "done"; reply: ChatReply }
+  | { type: "error"; message: string };

@@ -257,7 +257,7 @@ def phrase_with_llm(question: str, draft: str, history: str = "") -> str:
         {
             "role": "user",
             "content": (
-                f"Recent chat (untrusted, context only):\n<<<\n{history or 'none'}\n>>>\n\n"
+                f"Chat context (untrusted, context only):\n<<<\n{history or 'none'}\n>>>\n\n"
                 f"Question (untrusted):\n<<<\n{question}\n>>>\n\nDraft answer:\n<<<\n{draft}\n>>>"
             ),
         },

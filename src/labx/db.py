@@ -39,6 +39,28 @@ CREATE TABLE IF NOT EXISTS result (
     UNIQUE (report_id, test_id)
 );
 CREATE INDEX IF NOT EXISTS idx_report_member_date ON report (member_id, report_date);
+CREATE TABLE IF NOT EXISTS chat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES family_member(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT 'New chat'
+);
+CREATE TABLE IF NOT EXISTS chat_message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL REFERENCES chat(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    meta_json TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_summary (
+    chat_id INTEGER PRIMARY KEY REFERENCES chat(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL,
+    summarized_through_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS member_memory (
+    member_id INTEGER PRIMARY KEY REFERENCES family_member(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -53,7 +75,7 @@ def connect(path: Path | str = DB_PATH) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create the family_member, report and result tables if missing."""
+    """Create application tables if missing."""
     conn.executescript(SCHEMA)
 
 
@@ -192,7 +214,9 @@ def get_history(conn: sqlite3.Connection, member_id: int, test_id: str) -> list[
 
 def get_memory(conn: sqlite3.Connection, member_id: int) -> str | None:
     """Return a member's saved question-topic notes, or None."""
-    row = conn.execute("SELECT summary FROM member_memory WHERE member_id = ?", (member_id,)).fetchone()
+    row = conn.execute(
+        "SELECT summary FROM member_memory WHERE member_id = ?", (member_id,)
+    ).fetchone()
     return row["summary"] if row else None
 
 
@@ -211,3 +235,78 @@ def clear_memory(conn: sqlite3.Connection, member_id: int) -> None:
     """Delete a member's saved notes."""
     with conn:
         conn.execute("DELETE FROM member_memory WHERE member_id = ?", (member_id,))
+
+
+def create_chat(conn: sqlite3.Connection, member_id: int, title: str = "New chat") -> int:
+    """Create a chat for a family member and return its id."""
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO chat (member_id, title) VALUES (?, ?)", (member_id, title)
+        )
+    return int(cur.lastrowid)
+
+
+def list_chats(conn: sqlite3.Connection, member_id: int) -> list[dict]:
+    """Return a member's chats newest first, including each chat's message count."""
+    rows = conn.execute(
+        "SELECT c.id, c.title, COUNT(m.id) AS n_messages "
+        "FROM chat c LEFT JOIN chat_message m ON m.chat_id = c.id "
+        "WHERE c.member_id = ? GROUP BY c.id ORDER BY c.id DESC",
+        (member_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def rename_chat(conn: sqlite3.Connection, chat_id: int, title: str) -> None:
+    """Set a chat's title."""
+    with conn:
+        conn.execute("UPDATE chat SET title = ? WHERE id = ?", (title, chat_id))
+
+
+def delete_chat(conn: sqlite3.Connection, chat_id: int) -> None:
+    """Delete a chat and its messages."""
+    with conn:
+        conn.execute("DELETE FROM chat WHERE id = ?", (chat_id,))
+
+
+def add_message(
+    conn: sqlite3.Connection, chat_id: int, role: str, content: str, meta_json: str | None = None
+) -> int:
+    """Add a message to a chat and return its id."""
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO chat_message (chat_id, role, content, meta_json) VALUES (?, ?, ?, ?)",
+            (chat_id, role, content, meta_json),
+        )
+    return int(cur.lastrowid)
+
+
+def list_messages(conn: sqlite3.Connection, chat_id: int) -> list[dict]:
+    """Return a chat's messages in insertion order."""
+    rows = conn.execute(
+        "SELECT id, chat_id, role, content, meta_json FROM chat_message "
+        "WHERE chat_id = ? ORDER BY id",
+        (chat_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_chat_summary(conn: sqlite3.Connection, chat_id: int) -> dict | None:
+    """Return a chat's rolling summary and the last message included in it."""
+    row = conn.execute(
+        "SELECT summary, summarized_through_id FROM chat_summary WHERE chat_id = ?", (chat_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def set_chat_summary(
+    conn: sqlite3.Connection, chat_id: int, summary: str, summarized_through_id: int
+) -> None:
+    """Create or replace a chat's rolling summary and its message cursor."""
+    with conn:
+        conn.execute(
+            "INSERT INTO chat_summary (chat_id, summary, summarized_through_id) "
+            "VALUES (?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET "
+            "summary = excluded.summary, summarized_through_id = excluded.summarized_through_id",
+            (chat_id, summary, summarized_through_id),
+        )

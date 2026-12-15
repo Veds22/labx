@@ -52,7 +52,7 @@ def history_text(messages: list[dict], turns: int = 6, width: int = 300) -> str:
     return "\n".join(lines)
 
 
-def build_context(notes: str | None, messages: list[dict]) -> str:
-    """Combine saved topic notes with the last few turns into one context string."""
-    head = f"Saved notes about what this person asks about: {notes}\n" if notes else ""
+def build_context(summary: str | None, messages: list[dict]) -> str:
+    """Combine the older-message summary with the latest six messages."""
+    head = f"Earlier conversation summary: {summary}\n" if summary else ""
     return head + history_text(messages)

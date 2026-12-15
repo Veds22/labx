@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from labx import config, db
 from labx.classify import classify_value, is_plausible
+from labx.extraction.pipeline import run_extraction
 from labx.graph import ask_agent
 from labx.kb.loader import load_entries
 from labx.models import FamilyMember, Result
@@ -83,6 +89,7 @@ class ReportIn(BaseModel):
     lab_name: str | None = None
     results: list[ResultIn]
     allow_implausible: bool = False
+    source: Literal["manual", "pdf"] = "manual"
 
 
 class ChatIn(BaseModel):
@@ -97,8 +104,11 @@ class ChatIn(BaseModel):
 # --- Meta ---------------------------------------------------------------------
 @app.get("/api/config")
 def get_config() -> dict:
-    """Tell the UI whether AI wording is available (a Groq key is set)."""
-    return {"ai_available": bool(config.groq_api_key())}
+    """Tell the UI whether AI features are available and the upload size limit."""
+    return {
+        "ai_available": bool(config.groq_api_key()),
+        "upload_max_mb": config.UPLOAD_MAX_MB,
+    }
 
 
 @app.get("/api/tests")
@@ -174,11 +184,57 @@ def create_report(member_id: int, body: ReportIn) -> dict:
             )
         try:
             report_id = db.add_report(
-                conn, member_id, body.report_date, (body.lab_name or "").strip() or None, "manual", results
+                conn,
+                member_id,
+                body.report_date,
+                (body.lab_name or "").strip() or None,
+                body.source,
+                results,
             )
         except (ValueError, sqlite3.IntegrityError) as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"id": report_id}
+
+
+@app.post("/api/members/{member_id}/reports/extract")
+async def extract_uploaded_report(
+    member_id: int,
+    file: Annotated[UploadFile, File()],
+    consent: Annotated[bool, Form()] = False,
+) -> dict:
+    """Extract a consented, size-limited PDF and return editable rows without saving them."""
+    if not consent:
+        raise HTTPException(400, "Consent is required before report text is sent to Groq.")
+    if not config.groq_api_key():
+        raise HTTPException(503, "PDF extraction is unavailable without GROQ_API_KEY.")
+    if not file.filename or Path(file.filename).suffix.casefold() != ".pdf":
+        raise HTTPException(400, "Choose a PDF file.")
+
+    max_bytes = config.UPLOAD_MAX_MB * 1024 * 1024
+    try:
+        content = await file.read(max_bytes + 1)
+    finally:
+        await file.close()
+    if len(content) > max_bytes:
+        raise HTTPException(413, f"PDFs must be no larger than {config.UPLOAD_MAX_MB} MB.")
+    if b"%PDF-" not in content[:1024]:
+        raise HTTPException(400, "The selected file is not a valid PDF.")
+
+    with session() as conn:
+        _require_member(conn, member_id)
+
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as handle:
+        handle.write(content)
+        path = Path(handle.name)
+    try:
+        outcome = run_extraction(path)
+    finally:
+        path.unlink(missing_ok=True)
+    return {
+        "report": outcome.report.model_dump(mode="json") if outcome.report else None,
+        "error": outcome.error,
+        "trace": outcome.trace,
+    }
 
 
 @app.delete("/api/reports/{report_id}", status_code=204)
@@ -212,3 +268,39 @@ def chat(member_id: int, body: ChatIn) -> dict:
             entries=kb(),
         )
         return asdict(reply)
+
+
+@app.post("/api/members/{member_id}/chat/stream")
+def stream_chat(member_id: int, body: ChatIn) -> StreamingResponse:
+    """Stream status and the safety-checked final reply as newline-delimited JSON."""
+    with session() as conn:
+        _require_member(conn, member_id)
+
+    def events() -> Iterator[str]:
+        yield json.dumps({"type": "status", "text": "Checking your saved results..."}) + "\n"
+        try:
+            with session() as conn:
+                _require_member(conn, member_id)
+                reply = ask_agent(
+                    conn,
+                    member_id,
+                    body.question,
+                    use_ai=body.use_ai and bool(config.groq_api_key()),
+                    prior_intents=body.prior_intents,
+                    prior_tests=body.prior_tests,
+                    entries=kb(),
+                )
+        except HTTPException as exc:
+            yield json.dumps({"type": "error", "message": exc.detail}, ensure_ascii=False) + "\n"
+            return
+        for offset in range(0, len(reply.text), 32):
+            yield json.dumps(
+                {"type": "chunk", "text": reply.text[offset : offset + 32]}, ensure_ascii=False
+            ) + "\n"
+        yield json.dumps({"type": "done", "reply": asdict(reply)}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

@@ -894,6 +894,7 @@ dependencies = [
     { name = "pdfplumber" },
     { name = "plotly" },
     { name = "pydantic" },
+    { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "streamlit" },
 ]
@@ -915,6 +916,7 @@ requires-dist = [
     { name = "pdfplumber" },
     { name = "plotly" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "pyyaml" },
     { name = "streamlit" },
 ]

@@ -3,7 +3,7 @@
 import pytest
 
 from labx import db, guard, llm, memory
-from labx.chat_store import build_context
+from labx.chat_store import build_context, history_text
 from labx.models import FamilyMember
 
 
@@ -75,8 +75,59 @@ def test_clear_and_cascade(setup):
     assert db.get_memory(conn, mid) is None
 
 
-def test_build_context_includes_notes():
-    """Notes come first, then recent turns."""
+def test_chat_summary_rolls_forward_messages_before_latest_six(monkeypatch, setup):
+    """Only newly older messages update each chat's summary."""
+    conn, mid = setup
+    chat_id = db.create_chat(conn, mid)
+    calls = []
+
+    def summarize(_model, prompt, **_kwargs):
+        calls.append(prompt)
+        return "Asks about ALT trends."
+
+    monkeypatch.setattr(llm, "chat", summarize)
+    for turn in range(1, 4):
+        db.add_message(conn, chat_id, "user", f"question {turn}")
+        db.add_message(conn, chat_id, "assistant", f"answer {turn}")
+    assert memory.update_chat_summary(conn, chat_id) is False
+    assert calls == []
+
+    db.add_message(conn, chat_id, "user", "question 4")
+    db.add_message(conn, chat_id, "assistant", "answer 4")
+    assert memory.update_chat_summary(conn, chat_id)
+    saved = db.get_chat_summary(conn, chat_id)
+    assert saved == {"summary": "Asks about ALT trends.", "summarized_through_id": 2}
+    assert "question 1" in calls[0][1]["content"]
+    assert "question 2" not in calls[0][1]["content"]
+
+    db.add_message(conn, chat_id, "user", "question 5")
+    db.add_message(conn, chat_id, "assistant", "answer 5")
+    assert memory.update_chat_summary(conn, chat_id)
+    assert db.get_chat_summary(conn, chat_id)["summarized_through_id"] == 4
+    assert "Asks about ALT trends." in calls[1][1]["content"]
+    assert "question 2" in calls[1][1]["content"]
+    assert "question 1" not in calls[1][1]["content"]
+
+    other_chat_id = db.create_chat(conn, mid)
+    assert db.get_chat_summary(conn, other_chat_id) is None
+    messages = db.list_messages(conn, chat_id)
+    assert build_context(saved["summary"], messages).endswith(history_text(messages))
+
+
+def test_unsafe_chat_summary_is_not_saved(monkeypatch, setup):
+    """A generated summary containing a result value leaves the cursor unchanged."""
+    conn, mid = setup
+    chat_id = db.create_chat(conn, mid)
+    for turn in range(4):
+        db.add_message(conn, chat_id, "user", f"question {turn}")
+        db.add_message(conn, chat_id, "assistant", f"answer {turn}")
+    _say(monkeypatch, "ALT was 78.")
+    assert memory.update_chat_summary(conn, chat_id) is False
+    assert db.get_chat_summary(conn, chat_id) is None
+
+
+def test_build_context_includes_summary():
+    """The earlier conversation summary comes before recent messages."""
     ctx = build_context("Asks about ALT.", [{"role": "user", "content": "hi"}])
-    assert ctx.startswith("Saved notes") and "user: hi" in ctx
+    assert ctx.startswith("Earlier conversation summary:") and "user: hi" in ctx
     assert build_context(None, []) == ""

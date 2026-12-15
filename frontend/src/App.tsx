@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import Chat from "./components/Chat";
 import ManualEntry from "./components/ManualEntry";
+import PdfUpload from "./components/PdfUpload";
 import Reports from "./components/Reports";
 import Sidebar from "./components/Sidebar";
 import Trends from "./components/Trends";
 import type { History, Member, Report, TestInfo } from "./types";
 
 const DISCLAIMER = "Informational only. Not a diagnosis. Talk to your doctor about your results.";
-const TABS = ["Add report", "Saved reports", "Trends", "Ask"] as const;
+const TABS = ["Add report", "Upload PDF", "Saved reports", "Trends", "Ask"] as const;
 type Tab = (typeof TABS)[number];
 
 // App shell: loads family, tests and the selected person's data, and switches between the tabs.
@@ -16,6 +17,7 @@ export default function App() {
   const [members, setMembers] = useState<Member[]>([]);
   const [tests, setTests] = useState<TestInfo[]>([]);
   const [aiAvailable, setAiAvailable] = useState(false);
+  const [uploadMaxMb, setUploadMaxMb] = useState(5);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [reports, setReports] = useState<Report[]>([]);
   const [history, setHistory] = useState<History>({});
@@ -54,6 +56,7 @@ export default function App() {
       .then(([t, c]) => {
         setTests(t);
         setAiAvailable(c.ai_available);
+        setUploadMaxMb(c.upload_max_mb);
       })
       .catch(() => setOffline(true));
   }, [loadMembers]);
@@ -81,7 +84,7 @@ export default function App() {
         <p className="mb-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">{DISCLAIMER}</p>
         {offline && (
           <p role="alert" className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
-            Can't reach the labx API. Start it with <code>uv run uvicorn labx.api:app --port 8000</code>.
+            Can't reach the labx API. Start it with <code>uv run uvicorn api:app --port 8000</code>.
           </p>
         )}
         {flash && (
@@ -120,6 +123,20 @@ export default function App() {
                 }}
               />
             )}
+            {tab === "Upload PDF" && (
+              <PdfUpload
+                key={selected.id}
+                memberId={selected.id}
+                tests={tests}
+                aiAvailable={aiAvailable}
+                uploadMaxMb={uploadMaxMb}
+                onSaved={() => {
+                  notify("ok", "PDF report saved.");
+                  loadData(selected.id);
+                  setTab("Saved reports");
+                }}
+              />
+            )}
             {tab === "Saved reports" && (
               <Reports
                 reports={reports}
@@ -132,7 +149,7 @@ export default function App() {
               />
             )}
             {tab === "Trends" && <Trends history={history} tests={tests} />}
-            {tab === "Ask" && <Chat memberId={selected.id} aiAvailable={aiAvailable} />}
+            {tab === "Ask" && <Chat key={selected.id} memberId={selected.id} aiAvailable={aiAvailable} />}
           </>
         )}
       </main>

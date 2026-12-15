@@ -38,8 +38,8 @@ def test_prior_context_skips_refusals_and_bad_meta():
 
 
 def test_history_and_context_text():
-    """History keeps the last turns; notes come first in the combined context."""
+    """History keeps the last turns; the summary comes first in the combined context."""
     msgs = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}]
     assert history_text(msgs, turns=1) == "assistant: yo"
-    assert build_context("Asks about ALT.", msgs).startswith("Saved notes")
+    assert build_context("Asks about ALT.", msgs).startswith("Earlier conversation summary:")
     assert build_context(None, []) == ""
