@@ -13,7 +13,7 @@ from typing import Annotated, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from labx import config, db, explain, llm, planner, safety, tools
+from labx import config, db, explain, guard, llm, planner, safety, tools
 from labx.config import TEST_IDS
 from labx.kb.loader import load_entries
 from labx.models import FamilyMember
@@ -43,6 +43,8 @@ class AgentState(TypedDict, total=False):
     question: str
     member_id: int | None
     use_ai: bool
+    history: str
+    scope: str
     prior_intents: list[str]
     prior_tests: list[str]
     refusal: safety.Redirect | None
@@ -96,6 +98,14 @@ def build_graph(deps: Deps):
         refusal = state["refusal"]
         reply = AgentReply("refuse", refusal.message, "refused", trace=state["trace"])
         return {"reply": reply}
+
+    def scope_node(state: AgentState) -> dict:
+        label = guard.classify_scope(state["question"])
+        return {"scope": label, "trace": [f"AI scope check: {label}"]}
+
+    def scope_deflect_node(state: AgentState) -> dict:
+        text = guard.redirect_text(state["scope"])
+        return {"reply": AgentReply("refuse", text, "refused", trace=state["trace"])}
 
     def understand_node(state: AgentState) -> dict:
         parsed = planner.parse_question(
@@ -195,7 +205,7 @@ def build_graph(deps: Deps):
     def phrase_node(state: AgentState) -> dict:
         attempts = state.get("attempts", 0) + 1
         try:
-            text = explain.phrase_with_llm(state["question"], state["draft"])
+            text = explain.phrase_with_llm(state["question"], state["draft"], state.get("history", ""))
         except llm.LLMError:
             return {"phrased": None, "attempts": attempts, "trace": ["AI wording unavailable"]}
         return {"phrased": text, "attempts": attempts}
@@ -209,6 +219,8 @@ def build_graph(deps: Deps):
             allowed_numbers=safety.numbers_in(state["draft"]),
             must_include=[explain.TIER_TEXT[t] for t in explain.abnormal_tiers(state["facts"])],
         )
+        if not problems and not guard.judge_safe(text):
+            problems = ["judge: wording not approved"]
         label = "passed" if not problems else f"failed ({problems[0]})"
         return {"ai_ok": not problems, "violations": problems, "trace": [f"AI wording {label}"]}
 
@@ -245,7 +257,12 @@ def build_graph(deps: Deps):
         return {"reply": reply}
 
     def after_guard(state: AgentState) -> str:
-        return "deflect" if state.get("refusal") else "understand"
+        if state.get("refusal"):
+            return "deflect"
+        return "scope" if state.get("use_ai") else "understand"
+
+    def after_scope(state: AgentState) -> str:
+        return "scope_deflect" if state.get("scope") in guard.BLOCKED else "understand"
 
     def after_compose(state: AgentState) -> str:
         return "phrase" if state.get("use_ai") else "finalize"
@@ -261,6 +278,8 @@ def build_graph(deps: Deps):
     for name, node in (
         ("guard", guard_node),
         ("deflect", deflect_node),
+        ("scope", scope_node),
+        ("scope_deflect", scope_deflect_node),
         ("understand", understand_node),
         ("decide", decide_node),
         ("fallback", fallback_node),
@@ -274,7 +293,10 @@ def build_graph(deps: Deps):
         graph.add_node(name, node)
     graph.add_edge(START, "guard")
     graph.add_conditional_edges(
-        "guard", after_guard, {"deflect": "deflect", "understand": "understand"}
+        "guard", after_guard, {"deflect": "deflect", "scope": "scope", "understand": "understand"}
+    )
+    graph.add_conditional_edges(
+        "scope", after_scope, {"scope_deflect": "scope_deflect", "understand": "understand"}
     )
     graph.add_edge("understand", "decide")
     graph.add_conditional_edges(
@@ -293,7 +315,7 @@ def build_graph(deps: Deps):
     )
     graph.add_edge("phrase", "check")
     graph.add_conditional_edges("check", after_check, {"phrase": "phrase", "finalize": "finalize"})
-    for end in ("deflect", "ask", "finalize"):
+    for end in ("deflect", "scope_deflect", "ask", "finalize"):
         graph.add_edge(end, END)
     return graph.compile()
 
@@ -307,6 +329,7 @@ def ask_agent(
     prior_intents: list[str] | tuple[str, ...] = (),
     prior_tests: list[str] | tuple[str, ...] = (),
     entries: dict[str, dict] | None = None,
+    history: str = "",
 ) -> AgentReply:
     """Answer one question about a family member's saved results."""
     if not question.strip():
@@ -319,6 +342,7 @@ def ask_agent(
             "use_ai": use_ai,
             "prior_intents": list(prior_intents),
             "prior_tests": list(prior_tests),
+            "history": history,
             "trace": [],
         }
     )

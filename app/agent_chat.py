@@ -7,7 +7,7 @@ import sqlite3
 import streamlit as st
 
 from labx import db
-from labx.chat_store import prior_context, reply_from_meta, reply_to_meta
+from labx.chat_store import history_text, prior_context, reply_from_meta, reply_to_meta
 from labx.config import groq_api_key
 from labx.graph import AgentReply, ask_agent
 
@@ -68,7 +68,7 @@ def _run(
     prior = prior_context(messages)
     reply = ask_agent(
         conn, member_id, prompt, use_ai=use_ai,
-        prior_intents=prior["intents"], prior_tests=prior["tests"],
+        prior_intents=prior["intents"], prior_tests=prior["tests"], history=history_text(messages),
     )  # fmt: skip
     if not messages:
         db.rename_chat(conn, chat_id, prompt[:40])
