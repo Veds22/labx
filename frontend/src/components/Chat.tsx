@@ -20,18 +20,53 @@ type Msg = { role: "user" | "assistant"; text: string; reply?: ChatReply };
 
 interface Props {
   memberId: number;
+  chatId: number | null;
+  onChatIdChange: (chatId: number | null) => void;
   aiAvailable: boolean;
 }
 
 // Chat tab: ask in plain language; the agent answers, splits the question up, or asks back.
-export default function Chat({ memberId, aiAvailable }: Props) {
+export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: Props) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [prior, setPrior] = useState<{ intents: string[]; tests: string[] }>({ intents: [], tests: [] });
   const [draft, setDraft] = useState("");
-  const [useAi, setUseAi] = useState(false);
+  const [useAi, setUseAi] = useState(import.meta.env.PROD);
   const [busy, setBusy] = useState(false);
   const [streamStatus, setStreamStatus] = useState("");
+  const [loadingHistory, setLoadingHistory] = useState(chatId !== null);
+  const [historyError, setHistoryError] = useState("");
   const end = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (chatId === null) return;
+    let active = true;
+    api.chatMessages(memberId, chatId)
+      .then(({ messages: savedMessages }) => {
+        if (!active) return;
+        const restored = savedMessages.map((message) => ({
+          role: message.role,
+          text: message.content,
+          reply: message.reply ?? undefined,
+        }));
+        setMessages(restored);
+        const lastAnswered = [...restored].reverse().find(
+          (message) => message.reply && message.reply.kind !== "refuse",
+        );
+        setPrior({
+          intents: lastAnswered?.reply?.intents ?? [],
+          tests: lastAnswered?.reply?.tests ?? [],
+        });
+      })
+      .catch((err: Error) => {
+        if (active) setHistoryError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoadingHistory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [memberId, chatId]);
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -57,10 +92,11 @@ export default function Chat({ memberId, aiAvailable }: Props) {
     setStreamStatus("Preparing your answer...");
     setMessages((m) => [...m, { role: "user", text: q }, { role: "assistant", text: "" }]);
     try {
-      const reply = await api.streamChat(
+      const { reply, chatId: savedChatId } = await api.streamChat(
         memberId,
         {
           question: q,
+          chat_id: chatId,
           use_ai: useAi && aiAvailable,
           prior_intents: prior.intents,
           prior_tests: prior.tests,
@@ -78,6 +114,7 @@ export default function Chat({ memberId, aiAvailable }: Props) {
         },
       );
       if (reply.kind !== "refuse") setPrior({ intents: reply.intents, tests: reply.tests });
+      onChatIdChange(savedChatId);
       updateLastAssistant((message) => ({ ...message, text: reply.text, reply }));
     } catch (err) {
       const message = (err as Error).message;
@@ -98,22 +135,26 @@ export default function Chat({ memberId, aiAvailable }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-muted">
         <span>Answers come from your saved results and the sourced KB. Informational only.</span>
         <div className="flex items-center gap-3">
-          <label className={`flex items-center gap-1.5 ${aiAvailable ? "" : "opacity-50"}`} title="Sends your question and values to Groq">
-            <input type="checkbox" disabled={!aiAvailable} checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
-            Use AI wording (sends data to Groq)
+          <label className={`flex items-center gap-1.5 ${aiAvailable ? "" : "opacity-50"}`} title="Sends your question, saved values, and chat context to Groq">
+            <input type="checkbox" disabled={!aiAvailable} checked={aiAvailable && useAi} onChange={(e) => setUseAi(e.target.checked)} />
+            Use AI planner and wording
           </label>
           <button
             className="underline disabled:opacity-50"
-            disabled={busy}
-            onClick={() => { setMessages([]); setPrior({ intents: [], tests: [] }); }}
+            disabled={busy || chatId === null}
+            onClick={() => onChatIdChange(null)}
           >
-            Clear chat
+            New chat
           </button>
         </div>
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
-        {messages.length === 0 && (
+        {loadingHistory && (
+          <p role="status" className="text-sm text-muted">Loading saved conversation...</p>
+        )}
+        {historyError && <p role="alert" className="text-sm text-red-700">{historyError}</p>}
+        {messages.length === 0 && !loadingHistory && !historyError && (
           <div>
             <p className="mb-2 text-sm text-muted">Try one of these:</p>
             <div className="flex flex-wrap gap-2">

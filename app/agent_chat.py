@@ -6,7 +6,7 @@ import sqlite3
 
 import streamlit as st
 
-from labx import db, memory
+from labx import config, db, memory
 from labx.chat_store import build_context, prior_context, reply_from_meta, reply_to_meta
 from labx.config import groq_api_key
 from labx.graph import AgentReply, ask_agent
@@ -107,15 +107,16 @@ def chat_tab(conn: sqlite3.Connection, member_id: int | None) -> None:
         "Informational only."
     )
     use_ai = st.checkbox(
-        "Use AI for harder questions and friendlier wording "
+        "Use AI planner and wording "
         "(sends your question, values and chat context to Groq)",
         key="agent_use_ai",
         disabled=not groq_api_key(),
         help=(
-            "Off by default. When enabled, recent messages and a summary of older messages in "
-            "this chat may be sent to Groq. Answers always come from your saved results and "
-            "the sourced KB."
+            "When enabled, your question, saved values, recent messages and a summary of older "
+            "messages in this chat may be sent to Groq. Answers still come from your saved "
+            "results and the sourced KB."
         ),
+        value=config.AI_DEFAULT_ENABLED,
     ) and bool(groq_api_key())
 
     chat_id = _sidebar_chats(conn, member_id)

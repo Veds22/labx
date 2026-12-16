@@ -1,17 +1,23 @@
-"""LangGraph agent: rules decide how to handle a question; the model only helps at the edges.
+"""LangGraph agent: an optional AI planner selects safe tools; rules remain the fallback.
 
-guard -> understand -> decide -> execute (1 step, or several) | ask | fallback
-execute -> compose -> [phrase -> check (retry once)] -> finalize
+guard -> [scope -> plan] -> understand -> decide -> tools | ask
+tools -> compose -> [phrase -> check (retry once)] -> finalize
 """
 
 from __future__ import annotations
 
+import json
 import operator
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from threading import RLock
 from typing import Annotated, Literal, TypedDict
 
+from langchain_core.messages import AIMessage
+from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode
 
 from labx import config, db, explain, guard, llm, planner, safety, tools
 from labx.config import TEST_IDS
@@ -48,6 +54,7 @@ class AgentState(TypedDict, total=False):
     prior_intents: list[str]
     prior_tests: list[str]
     refusal: safety.Redirect | None
+    plan: planner.Plan | None
     parsed: planner.Parsed
     n_reports: int
     tests_with_data: list[str]
@@ -86,13 +93,50 @@ def _label(items: list[str]) -> str:
     return ", ".join(items) if items else "none"
 
 
+def _answer_text(
+    deps: Deps, facts: list[dict], decision: planner.Decision, parsed: planner.Parsed, body: str
+) -> str:
+    """Render the checked template structure around an answer body."""
+    parts = list(dict.fromkeys(parsed.notes + decision.notes))
+    if explain.has_data(facts):
+        parts.insert(0, f"For {deps.member_names.get(parsed.member_id, 'this person')}:")
+    parts += [body, explain.sources_block(facts), explain.footer(facts)]
+    return "\n\n".join(part for part in parts if part)
+
+
 def build_graph(deps: Deps):
     """Build and compile the agent graph around a set of dependencies."""
+
+    def build_agent_tool(tool_name: tools.ToolName) -> StructuredTool:
+        """Create a LangGraph tool that executes one validated local lookup."""
+
+        def run(member_id: int, test_id: str | None = None) -> str:
+            step = tools.Step(tool=tool_name, test_id=test_id)
+            ctx = tools.ToolContext(deps.conn, member_id, deps.entries)
+            with tool_lock:
+                return json.dumps(tools.run_step(ctx, step))
+
+        return StructuredTool.from_function(
+            func=run,
+            name=tool_name,
+            description=f"Run the read-only {tool_name} lookup for a family member.",
+        )
+
+    tool_node = ToolNode(
+        [build_agent_tool(tool_name) for tool_name in tools.TOOL_NAMES],
+        handle_tool_errors=False,
+    )
+    tool_lock = RLock()
 
     def guard_node(state: AgentState) -> dict:
         refusal = safety.check_user_prompt(state["question"])
         note = f"safety check: redirected ({refusal.category})" if refusal else "safety check: ok"
         return {"refusal": refusal, "trace": [note]}
+
+    def plan_node(state: AgentState) -> dict:
+        plan = planner.plan_with_llm(state["question"])
+        detail = "usable plan" if plan else "no usable plan; using rules"
+        return {"plan": plan, "trace": [f"AI planner: {detail}"]}
 
     def deflect_node(state: AgentState) -> dict:
         refusal = state["refusal"]
@@ -129,47 +173,52 @@ def build_graph(deps: Deps):
         }
 
     def decide_node(state: AgentState) -> dict:
-        decision = planner.decide(
-            state["parsed"],
-            member_names=deps.member_names,
-            n_reports=state["n_reports"],
-            tests_with_data=state["tests_with_data"],
-            test_names=deps.test_names,
-        )
-        detail = f" with {len(decision.steps)} step(s)" if decision.route == "execute" else ""
-        return {"decision": decision, "trace": [f"decision: {decision.route}{detail}"]}
-
-    def fallback_node(state: AgentState) -> dict:
+        plan = state.get("plan")
         parsed = state["parsed"]
-        ask_again = planner.Decision("ask", text=planner.REPHRASE_TEXT)
-        if not state.get("use_ai"):
-            return {"decision": ask_again, "trace": ["not understood; AI planner is off"]}
-        plan = planner.plan_with_llm(state["question"])
         if plan is None:
-            return {"decision": ask_again, "trace": ["AI planner gave no usable plan"]}
-        if plan.action == "refuse":
-            refuse = planner.Decision("refuse", text=planner.OUT_OF_SCOPE_TEXT)
-            return {"decision": refuse, "trace": ["AI planner: out of scope"]}
-        if plan.action == "ask":
+            decision = planner.decide(
+                parsed,
+                member_names=deps.member_names,
+                n_reports=state["n_reports"],
+                tests_with_data=state["tests_with_data"],
+                test_names=deps.test_names,
+            )
+            if decision.route == "fallback":
+                decision = planner.Decision("ask", text=planner.REPHRASE_TEXT)
+        elif plan.action == "refuse":
+            decision = planner.Decision("refuse", text=planner.OUT_OF_SCOPE_TEXT, source="ai")
+        elif plan.action == "ask":
             text = (plan.question or "").strip()[:240]
             if not text or safety.check_generated_text(text):
                 text = planner.REPHRASE_TEXT
-            return {"decision": planner.Decision("ask", text=text), "trace": ["AI planner: asking"]}
-        name = deps.member_names.get(parsed.member_id, "this person")
-        steps, inform, notes = planner.apply_data_rules(plan.steps, state["n_reports"], name)
-        if inform:
-            return {
-                "decision": planner.Decision("ask", text=inform),
-                "trace": ["AI plan needs data"],
-            }
-        decision = planner.Decision(
-            "execute",
-            steps=steps,
-            notes=notes,
-            intents=list(dict.fromkeys(s.tool for s in steps)),
-            source="ai",
-        )
-        return {"decision": decision, "trace": [f"AI planner: {len(steps)} step(s)"]}
+            decision = planner.Decision("ask", text=text, source="ai")
+        elif parsed.ambiguous_members:
+            options = [deps.member_names[i] for i in parsed.ambiguous_members]
+            decision = planner.Decision(
+                "ask", text="Which family member do you mean?", options=options
+            )
+        elif parsed.member_id is None:
+            decision = planner.Decision(
+                "ask", text="Please pick or add a family member in the sidebar first."
+            )
+        else:
+            name = deps.member_names.get(parsed.member_id, "this person")
+            steps, inform, notes = planner.apply_data_rules(
+                plan.steps, state["n_reports"], name
+            )
+            if inform:
+                decision = planner.Decision("ask", text=inform)
+            else:
+                decision = planner.Decision(
+                    "execute",
+                    steps=steps,
+                    notes=notes,
+                    intents=list(dict.fromkeys(step.tool for step in steps)),
+                    source="ai",
+                )
+        detail = f" with {len(decision.steps)} step(s)" if decision.route == "execute" else ""
+        source = "AI planner" if decision.source == "ai" else "rules"
+        return {"decision": decision, "trace": [f"{source} decision: {decision.route}{detail}"]}
 
     def ask_node(state: AgentState) -> dict:
         decision, parsed = state["decision"], state.get("parsed")
@@ -188,12 +237,23 @@ def build_graph(deps: Deps):
 
     def execute_node(state: AgentState) -> dict:
         steps = state["decision"].steps
-        ctx = tools.ToolContext(deps.conn, state["parsed"].member_id, deps.entries)
-        facts = [tools.run_step(ctx, step) for step in steps]
+        member_id = state["parsed"].member_id
+        if member_id is None:
+            raise ValueError("Cannot execute agent tools without a resolved family member.")
+        calls = []
+        for index, step in enumerate(steps):
+            args = {"member_id": member_id}
+            if step.test_id is not None:
+                args["test_id"] = step.test_id
+            calls.append(
+                {"name": step.tool, "args": args, "id": f"step-{index}", "type": "tool_call"}
+            )
+        result = tool_node.invoke({"messages": [AIMessage(content="", tool_calls=calls)]})
+        facts = [json.loads(message.content) for message in result["messages"]]
         return {
             "facts": facts,
             "attempts": 0,
-            "trace": [f"ran: {_label([s.label() for s in steps])}"],
+            "trace": [f"tool node ran: {_label([s.label() for s in steps])}"],
         }
 
     def compose_node(state: AgentState) -> dict:
@@ -230,12 +290,8 @@ def build_graph(deps: Deps):
         trace = list(state["trace"])
         if state.get("use_ai") and not ai_ok:
             trace.append("used the standard template wording")
-        parts = list(dict.fromkeys(parsed.notes + decision.notes))  # decide() copies parse notes
-        if explain.has_data(facts):
-            parts.insert(0, f"For {deps.member_names.get(parsed.member_id, 'this person')}:")
         body = state["phrased"] if ai_ok else state["draft"]
-        parts += [body, explain.sources_block(facts), explain.footer(facts)]
-        text = "\n\n".join(p for p in parts if p)
+        text = _answer_text(deps, facts, decision, parsed, body)
         if safety.check_generated_text(text):  # never expected: templates are tested
             text, trace = safety.REFUSAL_MESSAGE, trace + ["final text failed safety; replaced"]
         mode = (
@@ -262,7 +318,7 @@ def build_graph(deps: Deps):
         return "scope" if state.get("use_ai") else "understand"
 
     def after_scope(state: AgentState) -> str:
-        return "scope_deflect" if state.get("scope") in guard.BLOCKED else "understand"
+        return "scope_deflect" if state.get("scope") in guard.BLOCKED else "plan"
 
     def after_compose(state: AgentState) -> str:
         return "phrase" if state.get("use_ai") else "finalize"
@@ -277,12 +333,12 @@ def build_graph(deps: Deps):
     graph = StateGraph(AgentState)
     for name, node in (
         ("guard", guard_node),
+        ("plan", plan_node),
         ("deflect", deflect_node),
         ("scope", scope_node),
         ("scope_deflect", scope_deflect_node),
         ("understand", understand_node),
         ("decide", decide_node),
-        ("fallback", fallback_node),
         ("ask", ask_node),
         ("execute", execute_node),
         ("compose", compose_node),
@@ -296,16 +352,12 @@ def build_graph(deps: Deps):
         "guard", after_guard, {"deflect": "deflect", "scope": "scope", "understand": "understand"}
     )
     graph.add_conditional_edges(
-        "scope", after_scope, {"scope_deflect": "scope_deflect", "understand": "understand"}
+        "scope", after_scope, {"scope_deflect": "scope_deflect", "plan": "plan"}
     )
+    graph.add_edge("plan", "understand")
     graph.add_edge("understand", "decide")
     graph.add_conditional_edges(
         "decide",
-        lambda s: s["decision"].route,
-        {"execute": "execute", "ask": "ask", "fallback": "fallback"},
-    )
-    graph.add_conditional_edges(
-        "fallback",
         lambda s: s["decision"].route,
         {"execute": "execute", "ask": "ask", "refuse": "ask"},
     )
@@ -347,3 +399,47 @@ def ask_agent(
         }
     )
     return result["reply"]
+
+
+def stream_agent(
+    conn: sqlite3.Connection,
+    member_id: int | None,
+    question: str,
+    *,
+    use_ai: bool = False,
+    prior_intents: list[str] | tuple[str, ...] = (),
+    prior_tests: list[str] | tuple[str, ...] = (),
+    entries: dict[str, dict] | None = None,
+    history: str = "",
+) -> Iterator[tuple[Literal["chunk", "done"], str | AgentReply]]:
+    """Stream checked template chunks early, then the final safety-checked reply."""
+    if not question.strip():
+        yield "done", AgentReply("ask", EMPTY_TEXT, "asked")
+        return
+    deps = Deps(conn, load_entries() if entries is None else entries, db.list_members(conn))
+    graph_input = {
+        "question": question.strip(),
+        "member_id": member_id,
+        "use_ai": use_ai,
+        "prior_intents": list(prior_intents),
+        "prior_tests": list(prior_tests),
+        "history": history,
+        "trace": [],
+    }
+    sent_preview = False
+    for state in build_graph(deps).stream(graph_input, stream_mode="values"):
+        if not sent_preview and "draft" in state:
+            preview = _answer_text(
+                deps,
+                state["facts"],
+                state["decision"],
+                state["parsed"],
+                state["draft"],
+            )
+            sent_preview = True
+            if not safety.check_generated_text(preview):
+                for offset in range(0, len(preview), 32):
+                    yield "chunk", preview[offset : offset + 32]
+        if "reply" in state:
+            yield "done", state["reply"]
+            return

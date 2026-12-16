@@ -18,10 +18,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from labx import config, db
+from labx import config, db, memory
+from labx.chat_store import build_context, prior_context, reply_from_meta, reply_to_meta
 from labx.classify import classify_value, is_plausible
 from labx.extraction.pipeline import run_extraction
-from labx.graph import ask_agent
+from labx.graph import AgentReply, ask_agent, stream_agent
 from labx.kb.loader import load_entries
 from labx.models import FamilyMember, Result
 
@@ -57,6 +58,14 @@ def _require_member(conn: sqlite3.Connection, member_id: int) -> None:
         raise HTTPException(404, "Person not found")
 
 
+def _require_chat(conn: sqlite3.Connection, member_id: int, chat_id: int) -> dict:
+    """Return a chat owned by the requested member, or raise 404."""
+    chat = next((item for item in db.list_chats(conn, member_id) if item["id"] == chat_id), None)
+    if chat is None:
+        raise HTTPException(404, "Chat not found")
+    return chat
+
+
 def _test_name(test_id: str) -> str:
     """Return a test's canonical name, falling back to its id."""
     return kb().get(test_id, {}).get("canonical_name", test_id)
@@ -70,6 +79,12 @@ class MemberIn(BaseModel):
     relation: str | None = None
     sex: str | None = None
     dob: date | None = None
+
+
+class FamilyIn(BaseModel):
+    """Body for creating a named family."""
+
+    name: str
 
 
 class ResultIn(BaseModel):
@@ -96,6 +111,7 @@ class ChatIn(BaseModel):
     """Body for one chat question, with context carried from the previous turn."""
 
     question: str
+    chat_id: int | None = None
     use_ai: bool = False
     prior_intents: list[str] = []
     prior_tests: list[str] = []
@@ -125,6 +141,65 @@ def get_tests() -> list[dict]:
 
 
 # --- Family -------------------------------------------------------------------
+@app.get("/api/families")
+def list_families() -> list[dict]:
+    """List named families and their member counts."""
+    with session() as conn:
+        return db.list_families(conn)
+
+
+@app.post("/api/families", status_code=201)
+def create_family(body: FamilyIn) -> dict:
+    """Create a named family."""
+    with session() as conn:
+        try:
+            return {"id": db.create_family(conn, body.name)}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/families/{family_id}", status_code=204)
+def remove_family(family_id: int) -> None:
+    """Delete a family and all of its members, reports and chats."""
+    with session() as conn:
+        if not any(f["id"] == family_id for f in db.list_families(conn)):
+            raise HTTPException(404, "Family not found")
+        db.delete_family(conn, family_id)
+
+
+@app.get("/api/families/{family_id}/members")
+def list_family_members(family_id: int) -> list[dict]:
+    """List only the members assigned to a family."""
+    with session() as conn:
+        if not any(f["id"] == family_id for f in db.list_families(conn)):
+            raise HTTPException(404, "Family not found")
+        return [member.model_dump(mode="json") for member in db.list_family_members(conn, family_id)]
+
+
+@app.post("/api/families/{family_id}/members", status_code=201)
+def create_family_member(family_id: int, body: MemberIn) -> dict:
+    """Add a member to a family."""
+    with session() as conn:
+        if not any(f["id"] == family_id for f in db.list_families(conn)):
+            raise HTTPException(404, "Family not found")
+        try:
+            member_id = db.add_member(conn, FamilyMember(**body.model_dump()), family_id=family_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"id": member_id}
+
+
+@app.delete("/api/families/{family_id}/members/{member_id}", status_code=204)
+def remove_family_member(family_id: int, member_id: int) -> None:
+    """Delete one member only if they belong to the requested family."""
+    with session() as conn:
+        if not any(
+            member.id == member_id for member in db.list_family_members(conn, family_id)
+        ):
+            raise HTTPException(404, "Family member not found")
+        db.delete_member(conn, member_id)
+
+
 @app.get("/api/members")
 def list_members() -> list[dict]:
     """List all family members."""
@@ -253,6 +328,41 @@ def get_all_history(member_id: int) -> dict[str, list[dict]]:
 
 
 # --- Chat ---------------------------------------------------------------------
+@app.get("/api/members/{member_id}/chats")
+def list_chats(member_id: int) -> list[dict]:
+    """List a member's saved conversations."""
+    with session() as conn:
+        _require_member(conn, member_id)
+        return db.list_chats(conn, member_id)
+
+
+@app.get("/api/members/{member_id}/chats/{chat_id}")
+def get_chat(member_id: int, chat_id: int) -> dict:
+    """Load a saved conversation, including its restorable assistant replies."""
+    with session() as conn:
+        _require_member(conn, member_id)
+        _require_chat(conn, member_id, chat_id)
+        messages = db.list_messages(conn, chat_id)
+        return {
+            "id": chat_id,
+            "messages": [
+                {
+                    "id": message["id"],
+                    "chat_id": message["chat_id"],
+                    "role": message["role"],
+                    "content": message["content"],
+                    "reply": (
+                        asdict(reply)
+                        if message["role"] == "assistant"
+                        and (reply := reply_from_meta(message["content"], message["meta_json"]))
+                        else None
+                    ),
+                }
+                for message in messages
+            ],
+        }
+
+
 @app.post("/api/members/{member_id}/chat")
 def chat(member_id: int, body: ChatIn) -> dict:
     """Answer one question with the safe agent; AI wording only if requested and available."""
@@ -272,32 +382,73 @@ def chat(member_id: int, body: ChatIn) -> dict:
 
 @app.post("/api/members/{member_id}/chat/stream")
 def stream_chat(member_id: int, body: ChatIn) -> StreamingResponse:
-    """Stream status and the safety-checked final reply as newline-delimited JSON."""
+    """Stream a checked answer and persist the conversation as newline-delimited JSON."""
     with session() as conn:
         _require_member(conn, member_id)
 
     def events() -> Iterator[str]:
-        yield json.dumps({"type": "status", "text": "Checking your saved results..."}) + "\n"
+        use_ai = body.use_ai and bool(config.groq_api_key())
+        status = (
+            "Resuming chat and planning your answer..."
+            if use_ai
+            else "Resuming chat and checking saved results..."
+        )
+        yield json.dumps({"type": "status", "text": status}) + "\n"
         try:
             with session() as conn:
                 _require_member(conn, member_id)
-                reply = ask_agent(
+                chat_id = body.chat_id
+                if chat_id is None:
+                    chat_id = db.create_chat(conn, member_id)
+                else:
+                    _require_chat(conn, member_id, chat_id)
+                messages = db.list_messages(conn, chat_id)
+                if not messages:
+                    db.rename_chat(conn, chat_id, body.question.strip()[:40] or "New chat")
+                if use_ai:
+                    memory.update_chat_summary(conn, chat_id)
+                summary = db.get_chat_summary(conn, chat_id)
+                prior = prior_context(messages)
+                if not prior["intents"] and not prior["tests"]:
+                    prior = {"intents": body.prior_intents, "tests": body.prior_tests}
+                history = build_context(summary["summary"] if summary else None, messages)
+                db.add_message(conn, chat_id, "user", body.question)
+                for event_type, payload in stream_agent(
                     conn,
                     member_id,
                     body.question,
-                    use_ai=body.use_ai and bool(config.groq_api_key()),
-                    prior_intents=body.prior_intents,
-                    prior_tests=body.prior_tests,
+                    use_ai=use_ai,
+                    prior_intents=prior["intents"],
+                    prior_tests=prior["tests"],
                     entries=kb(),
-                )
+                    history=history,
+                ):
+                    if event_type == "chunk":
+                        if not isinstance(payload, str):
+                            raise TypeError("Chat stream chunk must be text.")
+                        yield json.dumps(
+                            {"type": "chunk", "text": payload}, ensure_ascii=False
+                        ) + "\n"
+                    else:
+                        if not isinstance(payload, AgentReply):
+                            raise TypeError("Chat stream completion must contain an agent reply.")
+                        db.add_message(
+                            conn,
+                            chat_id,
+                            "assistant",
+                            payload.text,
+                            reply_to_meta(payload),
+                        )
+                        yield json.dumps(
+                            {
+                                "type": "done",
+                                "reply": asdict(payload),
+                                "chat_id": chat_id,
+                            },
+                            ensure_ascii=False,
+                        ) + "\n"
         except HTTPException as exc:
             yield json.dumps({"type": "error", "message": exc.detail}, ensure_ascii=False) + "\n"
-            return
-        for offset in range(0, len(reply.text), 32):
-            yield json.dumps(
-                {"type": "chunk", "text": reply.text[offset : offset + 32]}, ensure_ascii=False
-            ) + "\n"
-        yield json.dumps({"type": "done", "reply": asdict(reply)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(
         events(),

@@ -6,12 +6,15 @@ labx helps families understand liver function test (LFT) reports. Enter values b
 
 ## Features
 
-- Family profiles: add, list and delete, with cascade delete of reports and results.
+- Named family groups: choose a family, then a member; older profiles are migrated into "My family".
+- Family members can be added or deleted, and confirmed family deletion cascades through reports and chats.
 - Manual entry of 8 LFT tests, each saved with the reference range printed on the report.
 - Rule-based triage (`normal`, `mild`, `marked`, `see_doctor_promptly`, `unknown_range`).
 - Sourced plain-language explanations from a YAML knowledge base (MedlinePlus).
 - Trend charts per test with the report's own range as a shaded band, plus an 8-test overview.
-- Chat agent that answers questions from saved results only, with a safety layer and refusal handling.
+- Chat agent that answers questions from saved results only, with a safety layer, refusal handling, and an AI planner that selects allowlisted tools.
+- Chat can list recognized report unit labels by test; saved results retain the unit printed on each report.
+- Chat answers general questions about a liver profile's purpose from a cited MedlinePlus source.
 - Read-only MCP server exposing `lookup_test`, `classify_value`, `list_family_members` and `get_history`.
 - Evals for triage and safety (offline, no API key needed).
 
@@ -38,12 +41,12 @@ Manual entry is the working input path today. PDF upload is best effort and is t
 
 ## Design principles
 
-1. **Rules decide urgency, the LLM only phrases it.** Tiers come from `classify.py`, never from a model.
+1. **Rules decide urgency.** Tiers come from `classify.py`, never from a model; the AI planner can only select allowlisted read tools, and its plan is validated before execution.
 2. **The report's own reference range is used.** Ranges are stored per result so trends stay honest across labs. Generic bounds are used only for an "implausible value" warning.
 3. **A human confirms values** before anything is saved or classified.
 4. **Explanations come from the KB**, not model memory. If there is no entry, labx says so.
 5. **Safety first:** no diagnosis, no medicine advice, no reassurance, consistent "talk to your doctor" wording added by code so the model cannot drop it.
-6. **Privacy:** only synthetic data lives in git. Delete-person and delete-report are built in.
+6. **Privacy:** only synthetic data lives in git. Reports and chat history are scoped to the selected member; delete-person, delete-family and delete-report are built in.
 7. **Honest limitations** (see below).
 
 ## Architecture
@@ -56,22 +59,26 @@ Streamlit UI ──► labx core library ──► SQLite
                    ├─ classify   deterministic triage rules
                    ├─ explain    templates from tool facts, optional AI wording
                    ├─ safety     prompt redirects + generated-text checks
-                   └─ tools      latest / trend / explain / overview / doctor_questions
+                   └─ tools      latest / trend / ranked / explain / overview / doctor_questions
 ```
 
 ### Agent flow (LangGraph)
 
 ```
 guard ─(unsafe)──► deflect (fixed redirect)
-  └─► understand ─► decide ─► execute (1 or many steps) ─► compose ─► [phrase ─► check] ─► finalize
-                        ├────► ask      (clarifying question with options)
-                        └────► fallback (optional AI planner, same safe tools)
+  └─► scope ─(blocked)──► scope_deflect
+          └─► plan (AI enabled) ─► understand ─► decide ─► ToolNode ─► compose
+                                      │                 └─► ask
+                                      └─(plan invalid)──► rules decide
+compose ─► [phrase ─► check] ─► finalize
 ```
 
 - `guard` redirects diagnosis, medicine, advice, escalation and prompt-injection requests before any data is read.
-- `understand` and `decide` use fixed rules to find the person, tests and intents. Compound questions are split into single-purpose steps.
+- With AI enabled, `plan_with_llm` runs before rule routing and proposes steps validated by `Step`. Valid steps execute through a LangGraph `ToolNode` over the existing local, read-only tools. An unusable plan falls back to the rules.
+- `understand` resolves the family member and report context. Rules still handle routing when AI mode is off or planning fails.
 - `phrase` and `check` run only if AI wording is enabled. The reworded text must keep every number and tier label, add no new numbers or ranges, and pass the safety patterns; otherwise the template wording is used.
 - `finalize` appends sources and the fixed safety footer, then re-checks the whole text.
+- The chat stream emits the deterministic, safety-checked answer as soon as report facts are ready, then replaces it with optional AI wording only after that wording passes its checks. Unverified model output is never sent to the browser.
 
 ## Triage rules
 
@@ -108,12 +115,14 @@ uv run python -m labx.kb.validate
 
 | Variable | Purpose |
 |---|---|
-| `GROQ_API_KEY` | Groq API key (AI wording, planner fallback, extraction) |
+| `GROQ_API_KEY` | Groq API key (AI planner, wording and extraction) |
 | `LABX_EXTRACTION_MODEL`, `LABX_EXPLAIN_MODEL`, `LABX_PLANNER_MODEL` | Override model names |
 | `LABX_DB_PATH` | SQLite file location (default `labx.db`) |
 | `LABX_LLM_CACHE` | `1` (default) caches model responses on disk for development |
+| `LABX_AI_DEFAULT` | Set to `1` to enable AI by default in Streamlit; default is off |
 
 Model ids in `config.py` are placeholders; verify them in the Groq console.
+The React app defaults AI mode on for production builds when Groq is available; local development defaults off. Users can turn AI mode off in either UI.
 
 ## Usage
 
@@ -132,6 +141,8 @@ uv run python -m labx.mcp_server
 ```
 
 ### React frontend
+
+Choose a family and then one of its members in the sidebar. Reports, trends and chat history are loaded only for that selected member.
 
 Start the API in one terminal:
 
@@ -189,14 +200,14 @@ tests/
 - Text-based PDFs only (no OCR for phone photos), and PDF extraction is not finished.
 - Triage multipliers are placeholders, not clinical thresholds.
 - KB content is drafted from MedlinePlus and not clinically reviewed.
-- Rule-based question parsing and safety patterns are regex-based and will miss unusual phrasing; the AI planner is optional and off by default.
+- Rule-based question parsing and safety patterns are regex-based and will miss unusual phrasing; AI planning falls back to the rules if the model response is unavailable or invalid.
 - Results in different units are not compared or plotted together.
 - English only. No authentication; the SQLite file is local to the deployment.
 
 ## Privacy
 
 - Only synthetic data is committed. `.env` and the local database are gitignored.
-- AI questions and chat context may be sent to Groq only when AI is enabled. PDF report text is sent only after upload consent.
+- AI questions, saved values and chat context may be sent to Groq when AI is enabled. The deployed React app starts with AI enabled when Groq is available, and users can turn it off. PDF report text is sent only after upload consent.
 - Delete a person (and all their reports) or a single report from the app.
 - Do not upload real reports to a shared or public deployment.
 
@@ -213,7 +224,8 @@ Informational only. Not medical advice, not a diagnosis, not a substitute for a 
 - **Clinician summary tab.** A data-only summary across all reports (first, latest, min, max, out-of-range count, movement toward or away from each report's own range), downloadable as Markdown. It draws no clinical conclusions.
 - **React PDF upload.** Text PDFs can be extracted after explicit consent, reviewed and edited, then saved only after confirmation. The UI shows extraction status, errors and low-confidence rows.
 - **Chats.** Stored as person, then chat, then messages, and deleted with the person. The latest six messages are combined with a safety-checked summary of older messages. Older messages are summarized with Groq only when "Use AI" is enabled.
-- **React chat streaming.** The API streams progress and the final safety-checked answer to the UI in chunks; unchecked model output is never sent to the browser.
+- **React chat history.** The Chat history tab lists saved conversations and restores their messages and follow-up context when continued.
+- **React chat streaming.** The API streams a checked template as soon as report facts are ready, then sends the final checked answer; unchecked model output is never sent to the browser.
 - **AI guardrails (when "Use AI" is on).** Regex guard, then an LLM scope classifier (diagnosis, medication, advice and off-topic questions get a fixed redirect and no data is read), then allowlisted read-only tools, then AI wording that must pass number, tier and safety checks plus a second-model judge. Any failure falls back to the template answer.
 - **Long-term chat context (opt-in).** A per-chat summary of older conversation messages is combined with the latest six messages. Summaries are rejected if they contain digits, diagnosis, medicine mentions, reassurance or fail the safety judge, and are deleted with the chat.
 - **Why no RAG for results.** Patient values are exact structured data, so they come from SQL tools. Retrieval is only worth adding later for a much larger KB.

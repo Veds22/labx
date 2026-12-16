@@ -10,6 +10,12 @@ export interface Member {
   dob: string | null;
 }
 
+export interface Family {
+  id: number;
+  name: string;
+  n_members: number;
+}
+
 export interface TestInfo {
   id: string;
   name: string;
@@ -91,8 +97,22 @@ export interface ChatReply {
   trace: string[];
 }
 
+export interface SavedChat {
+  id: number;
+  title: string;
+  n_messages: number;
+}
+
+export interface SavedChatMessage {
+  id: number;
+  chat_id: number;
+  role: "user" | "assistant";
+  content: string;
+  reply: ChatReply | null;
+}
+
 export type ChatStreamEvent =
   | { type: "status"; text: string }
   | { type: "chunk"; text: string }
-  | { type: "done"; reply: ChatReply }
+  | { type: "done"; reply: ChatReply; chat_id: number }
   | { type: "error"; message: string };

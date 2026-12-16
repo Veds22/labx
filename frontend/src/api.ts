@@ -1,6 +1,9 @@
 import type {
   ChatReply,
   ChatStreamEvent,
+  Family,
+  SavedChat,
+  SavedChatMessage,
   History,
   Member,
   PdfExtraction,
@@ -37,10 +40,22 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 export const api = {
   config: () => request<{ ai_available: boolean; upload_max_mb: number }>("/config"),
   tests: () => request<TestInfo[]>("/tests"),
+  families: () => request<Family[]>("/families"),
+  addFamily: (name: string) =>
+    request<{ id: number }>("/families", { method: "POST", ...json({ name }) }),
+  deleteFamily: (id: number) => request<void>(`/families/${id}`, { method: "DELETE" }),
+  familyMembers: (familyId: number) => request<Member[]>(`/families/${familyId}/members`),
+  addFamilyMember: (
+    familyId: number,
+    member: { name: string; relation: string | null; sex: string | null; dob: string | null },
+  ) =>
+    request<{ id: number }>(`/families/${familyId}/members`, {
+      method: "POST",
+      ...json(member),
+    }),
+  deleteMember: (familyId: number, memberId: number) =>
+    request<void>(`/families/${familyId}/members/${memberId}`, { method: "DELETE" }),
   members: () => request<Member[]>("/members"),
-  addMember: (m: { name: string; relation: string | null; sex: string | null; dob: string | null }) =>
-    request<{ id: number }>("/members", { method: "POST", ...json(m) }),
-  deleteMember: (id: number) => request<void>(`/members/${id}`, { method: "DELETE" }),
   reports: (memberId: number) => request<Report[]>(`/members/${memberId}/reports`),
   addReport: (
     memberId: number,
@@ -69,11 +84,22 @@ export const api = {
     memberId: number,
     body: { question: string; use_ai: boolean; prior_intents: string[]; prior_tests: string[] },
   ) => request<ChatReply>(`/members/${memberId}/chat`, { method: "POST", ...json(body) }),
+  chats: (memberId: number) => request<SavedChat[]>(`/members/${memberId}/chats`),
+  chatMessages: (memberId: number, chatId: number) =>
+    request<{ id: number; messages: SavedChatMessage[] }>(
+      `/members/${memberId}/chats/${chatId}`,
+    ),
   streamChat: async (
     memberId: number,
-    body: { question: string; use_ai: boolean; prior_intents: string[]; prior_tests: string[] },
+    body: {
+      question: string;
+      chat_id: number | null;
+      use_ai: boolean;
+      prior_intents: string[];
+      prior_tests: string[];
+    },
     onEvent: (event: ChatStreamEvent) => void,
-  ): Promise<ChatReply> => {
+  ): Promise<{ reply: ChatReply; chatId: number }> => {
     const res = await fetch(`/api/members/${memberId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
@@ -86,12 +112,16 @@ export const api = {
     const decoder = new TextDecoder();
     let buffer = "";
     let reply: ChatReply | null = null;
+    let chatId: number | null = null;
     const consume = (line: string) => {
       if (!line.trim()) return;
       const event = JSON.parse(line) as ChatStreamEvent;
       onEvent(event);
       if (event.type === "error") throw new Error(event.message);
-      if (event.type === "done") reply = event.reply;
+      if (event.type === "done") {
+        reply = event.reply;
+        chatId = event.chat_id;
+      }
     };
 
     try {
@@ -107,7 +137,9 @@ export const api = {
     } finally {
       reader.releaseLock();
     }
-    if (!reply) throw new Error("The chat response stream ended before it was complete.");
-    return reply;
+    if (!reply || chatId === null) {
+      throw new Error("The chat response stream ended before it was complete.");
+    }
+    return { reply, chatId };
   },
 };

@@ -13,7 +13,7 @@ TIER_TEXT = {
     "see_doctor_promptly": "see a doctor promptly",
     "unknown_range": "unknown range",
 }
-_DATA_KINDS = ("latest", "trend", "overview", "doctor_questions", "insights")
+_DATA_KINDS = ("latest", "trend", "ranked", "overview", "doctor_questions", "insights")
 
 
 def _value(value: float, unit: str | None) -> str:
@@ -87,6 +87,35 @@ def _trend(fact: dict) -> str:
             f"{fact['n_other_units']} earlier result(s) use a different unit and are not compared."
         )
     lines.append("Each result is judged against the range printed on its own report.")
+    return "\n".join(lines)
+
+
+def _ranked(fact: dict) -> str:
+    """Render saved values ranked within, but never across, exact unit labels."""
+    if not fact["found"]:
+        return f"{fact['test_name']}: I don't have a saved result for this test."
+    lines = [f"{fact['test_name']} ranked from highest to lowest within each unit:"]
+    if len(fact["groups"]) > 1:
+        lines.append("Results with different unit labels are not compared.")
+    for group in fact["groups"]:
+        unit = group["unit"] or "unit not recorded"
+        lines.append(f"{unit}:")
+        for index, point in enumerate(group["points"], start=1):
+            if index == 1:
+                rank = "highest"
+            else:
+                suffix = "th" if 10 <= index % 100 <= 20 else {
+                    1: "st",
+                    2: "nd",
+                    3: "rd",
+                }.get(index % 10, "th")
+                rank = f"{index}{suffix}-highest"
+            lines.append(
+                f"- {rank}: {_value(point['value'], group['unit'])} on "
+                f"{point['report_date']} ({TIER_TEXT[point['tier']]})"
+            )
+        if len(group["points"]) == 1:
+            lines.append("No second-highest result is recorded in this unit.")
     return "\n".join(lines)
 
 
@@ -168,13 +197,34 @@ def _insights(fact: dict) -> str:
     return "\n".join(lines)
 
 
+def _units(fact: dict) -> str:
+    """Render recognized report unit labels."""
+    lines = [
+        "labx recognizes these unit labels on reports; saved results keep the unit "
+        "printed on each report:"
+    ]
+    for row in fact["rows"]:
+        variants = row["unit_variants"]
+        shown = ", ".join(variants) if variants else "no unit labels listed"
+        lines.append(f"- {row['test_name']}: {shown}")
+    return "\n".join(lines)
+
+
+def _panel_info(fact: dict) -> str:
+    """Render general sourced information about a liver profile."""
+    return fact["summary"]
+
+
 _RENDERERS = {
     "latest": _latest,
     "trend": _trend,
+    "ranked": _ranked,
     "explain": _explain,
     "overview": _overview,
     "doctor_questions": _questions,
     "insights": _insights,
+    "units": _units,
+    "panel_info": _panel_info,
 }
 
 
@@ -196,6 +246,10 @@ def latest_tiers(facts: list[dict]) -> list[str]:
             tiers.append(fact["tier"])
         elif fact["kind"] == "trend" and fact["found"]:
             tiers.append(fact["points"][-1]["tier"])
+        elif fact["kind"] == "ranked" and fact["found"]:
+            tiers += [
+                point["tier"] for group in fact["groups"] for point in group["points"]
+            ]
         elif fact["kind"] == "overview":
             tiers += [r["tier"] for r in fact["rows"] if r["found"]]
         elif fact["kind"] == "insights":
@@ -215,11 +269,16 @@ def sources_block(facts: list[dict]) -> str:
     for fact in facts:
         if fact["kind"] == "explain" and fact["has_entry"]:
             unreviewed = unreviewed or not fact["reviewed"]
-            lines += [
-                f"- [{s['title']}]({s['url']})"
-                for s in fact["sources"]
-                if f"({s['url']})" not in "\n".join(lines)
-            ]
+            sources = fact["sources"]
+        elif fact["kind"] == "panel_info":
+            sources = fact["sources"]
+        else:
+            continue
+        lines += [
+            f"- [{source['title']}]({source['url']})"
+            for source in sources
+            if f"({source['url']})" not in "\n".join(lines)
+        ]
     if not lines:
         return ""
     text = "Sources:\n" + "\n".join(lines)

@@ -12,8 +12,13 @@ from labx.models import FamilyMember, Result, Tier
 SOURCES = ("pdf", "manual")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS family (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE
+);
 CREATE TABLE IF NOT EXISTS family_member (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    family_id INTEGER NOT NULL REFERENCES family(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     relation TEXT,
     sex TEXT,
@@ -65,18 +70,36 @@ CREATE TABLE IF NOT EXISTS member_memory (
 
 
 def connect(path: Path | str = DB_PATH) -> sqlite3.Connection:
-    """Open a SQLite connection with foreign keys on and rows addressable by name."""
+    """Open a cross-thread SQLite connection with foreign keys and named rows."""
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create application tables if missing."""
+    """Create application tables and assign legacy members to a default family."""
     conn.executescript(SCHEMA)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(family_member)")}
+    if "family_id" not in columns:
+        conn.execute(
+            "ALTER TABLE family_member ADD COLUMN family_id "
+            "INTEGER REFERENCES family(id) ON DELETE CASCADE"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_family_member_family ON family_member (family_id)"
+    )
+    unassigned = conn.execute(
+        "SELECT COUNT(*) AS n FROM family_member WHERE family_id IS NULL"
+    ).fetchone()["n"]
+    if unassigned:
+        family_id = _get_or_create_family(conn, "My family")
+        with conn:
+            conn.execute(
+                "UPDATE family_member SET family_id = ? WHERE family_id IS NULL", (family_id,)
+            )
 
 
 def _to_member(row: sqlite3.Row) -> FamilyMember:
@@ -105,15 +128,63 @@ def _to_result(row: sqlite3.Row) -> Result:
     )
 
 
-def add_member(conn: sqlite3.Connection, member: FamilyMember) -> int:
+def create_family(conn: sqlite3.Connection, name: str) -> int:
+    """Create a named family and return its id."""
+    name = name.strip()
+    if not name:
+        raise ValueError("family name is required")
+    try:
+        with conn:
+            cur = conn.execute("INSERT INTO family (name) VALUES (?)", (name,))
+    except sqlite3.IntegrityError as exc:
+        raise ValueError("A family with this name already exists.") from exc
+    return int(cur.lastrowid)
+
+
+def _get_or_create_family(conn: sqlite3.Connection, name: str) -> int:
+    """Get a family by name or create it if it does not exist."""
+    row = conn.execute("SELECT id FROM family WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+    return int(row["id"]) if row else create_family(conn, name)
+
+
+def list_families(conn: sqlite3.Connection) -> list[dict]:
+    """Return family names with their member counts."""
+    rows = conn.execute(
+        "SELECT f.id, f.name, COUNT(m.id) AS n_members "
+        "FROM family f LEFT JOIN family_member m ON m.family_id = f.id "
+        "GROUP BY f.id ORDER BY f.name COLLATE NOCASE, f.id"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_family(conn: sqlite3.Connection, family_id: int) -> None:
+    """Delete a family and cascade to its members, reports and chats."""
+    with conn:
+        conn.execute("DELETE FROM family WHERE id = ?", (family_id,))
+
+
+def add_member(
+    conn: sqlite3.Connection, member: FamilyMember, family_id: int | None = None
+) -> int:
     """Insert a family member and return the new id."""
     name = member.name.strip()
     if not name:
         raise ValueError("name is required")
+    if family_id is None:
+        family_id = _get_or_create_family(conn, "My family")
+    if conn.execute("SELECT 1 FROM family WHERE id = ?", (family_id,)).fetchone() is None:
+        raise ValueError("family not found")
     with conn:
         cur = conn.execute(
-            "INSERT INTO family_member (name, relation, sex, dob) VALUES (?, ?, ?, ?)",
-            (name, member.relation, member.sex, member.dob.isoformat() if member.dob else None),
+            "INSERT INTO family_member (family_id, name, relation, sex, dob) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                family_id,
+                name,
+                member.relation,
+                member.sex,
+                member.dob.isoformat() if member.dob else None,
+            ),
         )
     return int(cur.lastrowid)
 
@@ -121,6 +192,15 @@ def add_member(conn: sqlite3.Connection, member: FamilyMember) -> int:
 def list_members(conn: sqlite3.Connection) -> list[FamilyMember]:
     """Return all family members ordered by name."""
     rows = conn.execute("SELECT * FROM family_member ORDER BY name COLLATE NOCASE, id").fetchall()
+    return [_to_member(row) for row in rows]
+
+
+def list_family_members(conn: sqlite3.Connection, family_id: int) -> list[FamilyMember]:
+    """Return only the people assigned to one family."""
+    rows = conn.execute(
+        "SELECT * FROM family_member WHERE family_id = ? ORDER BY name COLLATE NOCASE, id",
+        (family_id,),
+    ).fetchall()
     return [_to_member(row) for row in rows]
 
 

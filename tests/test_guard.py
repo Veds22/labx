@@ -4,9 +4,9 @@ from datetime import date
 
 import pytest
 
-from labx import db, explain, guard, llm
+from labx import db, explain, guard, llm, planner
 from labx.classify import classify_value
-from labx.graph import ask_agent
+from labx.graph import ask_agent, stream_agent
 from labx.models import FamilyMember, Result
 
 SAFE_TEXT = "ALT is mild at 78 U/L on 2026-01-10, outside the range printed on that report."
@@ -74,11 +74,64 @@ def test_ai_wording_needs_judge_approval(monkeypatch, agent_db):
     """AI wording is used only when the judge approves; otherwise the template is shown."""
     conn, mid = agent_db
     monkeypatch.setattr(guard, "classify_scope", lambda q: "in_scope")
+    monkeypatch.setattr(
+        planner,
+        "plan_with_llm",
+        lambda _q: planner.Plan(action="run", steps=[planner.Step(tool="latest", test_id="alt")]),
+    )
     monkeypatch.setattr(explain, "phrase_with_llm", lambda q, d, h="": SAFE_TEXT)
     monkeypatch.setattr(guard, "judge_safe", lambda t: True)
     assert ask_agent(conn, mid, "What was my latest ALT?", use_ai=True).ai_used is True
     monkeypatch.setattr(guard, "judge_safe", lambda t: False)
     assert ask_agent(conn, mid, "What was my latest ALT?", use_ai=True).ai_used is False
+
+
+def test_ai_plan_selects_and_runs_a_tool(monkeypatch, agent_db):
+    """A valid AI plan takes precedence over rule routing and executes through ToolNode."""
+    conn, mid = agent_db
+    monkeypatch.setattr(guard, "classify_scope", lambda _q: "in_scope")
+    monkeypatch.setattr(
+        planner,
+        "plan_with_llm",
+        lambda _q: planner.Plan(action="run", steps=[planner.Step(tool="trend", test_id="alt")]),
+    )
+    monkeypatch.setattr(explain, "phrase_with_llm", lambda _q, _d, _h="": SAFE_TEXT)
+    monkeypatch.setattr(guard, "judge_safe", lambda _text: True)
+
+    reply = ask_agent(conn, mid, "What was my latest ALT?", use_ai=True)
+
+    assert reply.mode == "ai_planned"
+    assert reply.steps == ["trend(alt)"]
+    assert "tool node ran: trend(alt)" in reply.trace
+
+
+def test_stream_agent_yields_safe_template_before_ai_phrase(monkeypatch, agent_db):
+    """Checked template chunks reach the caller before the optional wording model runs."""
+    conn, mid = agent_db
+    phrase_called = False
+
+    def phrase(_question, _draft, _history=""):
+        nonlocal phrase_called
+        phrase_called = True
+        return SAFE_TEXT
+
+    monkeypatch.setattr(guard, "classify_scope", lambda _q: "in_scope")
+    monkeypatch.setattr(
+        planner,
+        "plan_with_llm",
+        lambda _q: planner.Plan(action="run", steps=[planner.Step(tool="latest", test_id="alt")]),
+    )
+    monkeypatch.setattr(explain, "phrase_with_llm", phrase)
+    monkeypatch.setattr(guard, "judge_safe", lambda _text: True)
+
+    events = stream_agent(conn, mid, "What was my latest ALT?", use_ai=True)
+    first_type, first_chunk = next(events)
+
+    assert first_type == "chunk" and isinstance(first_chunk, str)
+    assert not phrase_called
+    rest = list(events)
+    assert phrase_called
+    assert rest[-1][0] == "done"
 
 
 def test_scope_classifier_down_still_answers(monkeypatch, agent_db):
@@ -90,6 +143,8 @@ def test_scope_classifier_down_still_answers(monkeypatch, agent_db):
         raise llm.LLMError("x")
 
     monkeypatch.setattr(guard, "classify_scope", lambda q: "unknown")
+    monkeypatch.setattr(planner, "plan_with_llm", lambda _q: None)
     monkeypatch.setattr(explain, "phrase_with_llm", boom)
     reply = ask_agent(conn, mid, "What was my latest ALT?", use_ai=True)
-    assert reply.kind == "answer" and not reply.ai_used
+    assert reply.kind == "answer" and reply.mode == "direct" and not reply.ai_used
+    assert "AI planner: no usable plan; using rules" in reply.trace

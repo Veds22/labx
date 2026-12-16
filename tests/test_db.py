@@ -48,3 +48,48 @@ def test_delete_report_and_member_cascade(conn):
     db.delete_member(conn, mid)
     assert db.list_members(conn) == []
     assert conn.execute("SELECT COUNT(*) FROM result").fetchone()[0] == 0
+
+
+def test_legacy_members_migrate_to_default_family(tmp_path):
+    """Existing flat member databases gain a default family without losing people."""
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / "legacy.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE family_member ("
+        "id INTEGER PRIMARY KEY, name TEXT NOT NULL, relation TEXT, sex TEXT, dob TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO family_member (name, relation) VALUES ('Asha', 'Self')"
+    )
+    conn.commit()
+
+    db.init_db(conn)
+
+    families = db.list_families(conn)
+    assert len(families) == 1
+    assert families[0]["name"] == "My family"
+    assert families[0]["n_members"] == 1
+    assert [member.name for member in db.list_family_members(conn, families[0]["id"])] == ["Asha"]
+
+    db.init_db(conn)
+    assert len(db.list_families(conn)) == 1
+    conn.close()
+
+
+def test_delete_family_cascades_through_member_data(conn):
+    """Deleting a family removes its members, reports, results and chat history."""
+    family_id = db.create_family(conn, "Ravi family")
+    member_id = db.add_member(conn, FamilyMember(name="Ravi"), family_id=family_id)
+    db.add_report(conn, member_id, date(2026, 1, 1), None, "manual", [_row()])
+    chat_id = db.create_chat(conn, member_id, "ALT")
+    db.add_message(conn, chat_id, "user", "Show my ALT")
+    db.set_chat_summary(conn, chat_id, "ALT summary", 1)
+    db.set_memory(conn, member_id, "ALT notes")
+
+    db.delete_family(conn, family_id)
+
+    for table in ("family_member", "report", "result", "chat", "chat_message", "chat_summary",
+                  "member_memory"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0

@@ -11,10 +11,22 @@ from pydantic import BaseModel, model_validator
 from labx import db
 from labx.config import TEST_IDS
 
-ToolName = Literal["latest", "trend", "explain", "overview", "doctor_questions", "insights"]
+ToolName = Literal[
+    "latest",
+    "trend",
+    "ranked",
+    "explain",
+    "overview",
+    "doctor_questions",
+    "insights",
+    "units",
+    "panel_info",
+]
 TOOL_NAMES: tuple[str, ...] = get_args(ToolName)
-PER_TEST_TOOLS = frozenset({"latest", "trend", "explain"})  # need a test_id
-DATA_TOOLS = frozenset({"latest", "trend", "overview", "doctor_questions", "insights"})  # need saved reports
+PER_TEST_TOOLS = frozenset({"latest", "trend", "ranked", "explain"})  # need a test_id
+DATA_TOOLS = frozenset(
+    {"latest", "trend", "ranked", "overview", "doctor_questions", "insights"}
+)  # need saved reports
 ABNORMAL = ("mild", "marked", "see_doctor_promptly")
 
 
@@ -28,7 +40,11 @@ class Step(BaseModel):
     @classmethod
     def _global_tools_have_no_test(cls, data: object) -> object:
         """Drop a stray test_id from tools that work on all tests."""
-        if isinstance(data, dict) and data.get("tool") not in PER_TEST_TOOLS:
+        if (
+            isinstance(data, dict)
+            and data.get("tool") not in PER_TEST_TOOLS
+            and data.get("tool") != "units"
+        ):
             return {**data, "test_id": None}
         return data
 
@@ -37,6 +53,8 @@ class Step(BaseModel):
         """Require a known test_id for per-test tools."""
         if self.tool in PER_TEST_TOOLS and self.test_id not in TEST_IDS:
             raise ValueError(f"{self.tool} needs a test_id from {TEST_IDS}")
+        if self.tool == "units" and self.test_id is not None and self.test_id not in TEST_IDS:
+            raise ValueError(f"units test_id must be one of {TEST_IDS}")
         return self
 
     def label(self) -> str:
@@ -119,6 +137,29 @@ def trend(ctx: ToolContext, test_id: str) -> dict:
         "points": points,
         "change": change,
         "n_other_units": len(points) - len(same_unit),
+    }
+
+
+def ranked(ctx: ToolContext, test_id: str) -> dict:
+    """Rank a test's saved values from highest to lowest, grouped by exact unit."""
+    history = db.get_history(ctx.conn, ctx.member_id, test_id)
+    grouped: dict[str | None, list[dict]] = {}
+    for row in history:
+        point = _point(row)
+        grouped.setdefault(point["unit"], []).append(point)
+    groups = [
+        {
+            "unit": unit,
+            "points": sorted(points, key=lambda point: point["value"], reverse=True),
+        }
+        for unit, points in sorted(grouped.items(), key=lambda item: item[0] or "")
+    ]
+    return {
+        "kind": "ranked",
+        "test_id": test_id,
+        "test_name": ctx.name(test_id),
+        "found": bool(history),
+        "groups": groups,
     }
 
 
@@ -220,16 +261,62 @@ def insights(ctx: ToolContext) -> dict:
     }  # fmt: skip
 
 
+def units(ctx: ToolContext, test_id: str | None = None) -> dict:
+    """Return the recognized report unit labels, optionally for one test."""
+    test_ids = [test_id] if test_id else TEST_IDS
+    return {
+        "kind": "units",
+        "rows": [
+            {
+                "test_id": current_id,
+                "test_name": ctx.name(current_id),
+                "unit_variants": [
+                    str(unit)
+                    for unit in (ctx.entries.get(current_id) or {}).get("unit_variants", [])
+                ],
+            }
+            for current_id in test_ids
+        ],
+    }
+
+
+def panel_info() -> dict:
+    """Return sourced general information about why a liver profile is done."""
+    return {
+        "kind": "panel_info",
+        "summary": (
+            "A liver profile, also called liver function tests or a liver panel, is a group of "
+            "blood tests that measures substances made or processed by the liver. It can help "
+            "assess how the liver is working and look for signs of liver injury or disease, or "
+            "monitor a known liver condition. The tests reflect different aspects of the liver; "
+            "the panel alone usually cannot diagnose a specific disease, and abnormal results "
+            "may need follow-up testing."
+        ),
+        "sources": [
+            {
+                "title": "Liver Function Tests: MedlinePlus Medical Test",
+                "url": "https://medlineplus.gov/lab-tests/liver-function-tests/",
+            }
+        ],
+    }
+
+
 def run_step(ctx: ToolContext, step: Step) -> dict:
     """Run one step and return its facts."""
     if step.tool == "latest":
         return latest(ctx, step.test_id)
     if step.tool == "trend":
         return trend(ctx, step.test_id)
+    if step.tool == "ranked":
+        return ranked(ctx, step.test_id)
     if step.tool == "explain":
         return explain(ctx, step.test_id)
     if step.tool == "overview":
         return overview(ctx)
     if step.tool == "insights":
         return insights(ctx)
+    if step.tool == "units":
+        return units(ctx, step.test_id)
+    if step.tool == "panel_info":
+        return panel_info()
     return doctor_questions(ctx)

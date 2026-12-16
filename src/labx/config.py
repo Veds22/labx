@@ -82,6 +82,7 @@ PLAUSIBLE_BOUNDS: dict[str, tuple[float, float]] = {
 AGENT_MAX_STEPS = 8
 AGENT_MAX_PHRASE_ATTEMPTS = 2
 PLANNER_MODEL = os.getenv("LABX_PLANNER_MODEL", EXPLAIN_MODEL)
+AI_DEFAULT_ENABLED = os.getenv("LABX_AI_DEFAULT", "0") == "1"
 
 # --- Extraction (PDF upload) ---
 UPLOAD_MAX_MB = 5
