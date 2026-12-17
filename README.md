@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **Live demo** | `https://labx-mu.vercel.app/` (API on Render: `https://labx-api.onrender.com`; first request may take ~50 s while the free instance wakes) |
-| **Demo video** | `<ADD DRIVE LINK>` |
+| **Demo video** | `https://drive.google.com/file/d/1XYsYkKlujiPJN5ALyOJC510wmNPX8l5M/view?usp=sharing` |
 | **Repo** | https://github.com/Veds22/labx |
 
 labx is an AI agent that helps families understand liver function test (LFT) reports. You upload a text PDF (or type values), **review and confirm** what was extracted, and labx classifies each result with deterministic rules, explains each test from a sourced knowledge base, tracks results over time per family member, charts trends, and answers questions in a chat. The chat agent plans which read-only tools to call, runs them, and words the answer, with guardrails at every step.
