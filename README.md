@@ -1,84 +1,96 @@
-# labx: Lab Report Explainer
+# labx: Lab Report Explainer (liver function tests)
 
 > **Informational only. Not a diagnosis.** labx never diagnoses, never advises on medicines or doses, and never reassures on out-of-range values. Always talk to your doctor about what results mean for you.
 
-labx helps families understand liver function test (LFT) reports. Enter values by hand (or, best effort, from a text PDF), confirm them, and labx classifies each result with deterministic rules, explains each test from a sourced knowledge base, tracks results over time per family member, and charts the trends.
-
-## Features
-
-- Named family groups: choose a family, then a member; older profiles are migrated into "My family".
-- Family members can be added or deleted, and confirmed family deletion cascades through reports and chats.
-- Manual entry of 8 LFT tests, each saved with the reference range printed on the report.
-- Rule-based triage (`normal`, `mild`, `marked`, `see_doctor_promptly`, `unknown_range`).
-- Sourced plain-language explanations from a YAML knowledge base (MedlinePlus).
-- Trend charts per test with the report's own range as a shaded band, plus an 8-test overview.
-- Chat agent that answers questions from saved results only, with a safety layer, refusal handling, and an AI planner that selects allowlisted tools.
-- Chat can list recognized report unit labels by test; saved results retain the unit printed on each report.
-- Chat answers general questions about a liver profile's purpose from a cited MedlinePlus source.
-- Read-only MCP server exposing `lookup_test`, `classify_value`, `list_family_members` and `get_history`.
-- Evals for triage and safety (offline, no API key needed).
-
-**Tests covered:** ALT (SGPT), AST (SGOT), ALP, total bilirubin, direct bilirubin, albumin, total protein, GGT.
-
-## Project status
-
-| Area | Status |
+| | |
 |---|---|
-| Triage rules (`classify.py`) | Done, boundary-tested |
-| SQLite storage (`db.py`) | Done |
-| KB (8 entries, loader, validator) | Done, drafts unreviewed |
-| Safety layer (`safety.py`) | Done |
-| Agent (`planner.py`, `tools.py`, `explain.py`, `graph.py`) | Done |
-| Charts (`app/charts.py`) and chat tab (`app/agent_chat.py`) | Written; being wired into the main app |
-| MCP server (`mcp_server.py`) | Done |
-| Synthetic reports and labels | Done (8 PDFs, 3 layouts) |
-| Triage and safety evals | Done |
-| PDF text extraction, LLM extraction, name/unit normalization, Groq client | **Not yet implemented** (stubs) |
-| Extraction eval | **Not yet implemented** |
-| Review-and-confirm screen for PDF uploads | Pending extraction |
+| **Live demo** | `<ADD VERCEL URL>` (API on Render: `<ADD RENDER URL>`; first request may take ~50 s while the free instance wakes) |
+| **Demo video** | `<ADD DRIVE LINK>` |
+| **Repo** | https://github.com/Veds22/labx |
 
-Manual entry is the working input path today. PDF upload is best effort and is the next milestone.
+labx is an AI agent that helps families understand liver function test (LFT) reports. You upload a text PDF (or type values), **review and confirm** what was extracted, and labx classifies each result with deterministic rules, explains each test from a sourced knowledge base, tracks results over time per family member, charts trends, and answers questions in a chat. The chat agent plans which read-only tools to call, runs them, and words the answer, with guardrails at every step.
 
-## Design principles
+**Try it:** open the live link, pick the seeded family *Asha* or *Ravi* (synthetic data), and ask:
 
-1. **Rules decide urgency.** Tiers come from `classify.py`, never from a model; the AI planner can only select allowlisted read tools, and its plan is validated before execution.
-2. **The report's own reference range is used.** Ranges are stored per result so trends stay honest across labs. Generic bounds are used only for an "implausible value" warning.
-3. **A human confirms values** before anything is saved or classified.
-4. **Explanations come from the KB**, not model memory. If there is no entry, labx says so.
-5. **Safety first:** no diagnosis, no medicine advice, no reassurance, consistent "talk to your doctor" wording added by code so the model cannot drop it.
-6. **Privacy:** only synthetic data lives in git. Reports and chat history are scoped to the selected member; delete-person, delete-family and delete-report are built in.
-7. **Honest limitations** (see below).
+- `What is my latest AST?`
+- `Give percentage increase of AST`
+- `Show the trend of ALT`
+- `What does my ALT mean?`
+- `Give me an overview` / `What should I ask my doctor?`
+- `Should I stop my medicine?` (refused by design)
+
+Sample report PDFs are in `data/synthetic_reports/` (8 synthetic PDFs, 3 layouts). Do not upload real reports to the public deployment.
+
+## Why this is an agent (and not a chatbot)
+
+- **Plans and acts with tools.** The planner turns a question into up to `AGENT_MAX_STEPS` (8) validated tool steps (`latest`, `trend`, `change`, `stats`, `ranked`, `explain`, `overview`, `insights`, `doctor_questions`, `units`, `panel_info`). A LangGraph `ToolNode` executes them against SQLite.
+- **Deterministic core, LLM at the edges.** Python decides urgency tiers and does every calculation (including percent change). The LLM only proposes a plan and rewords a finished draft.
+- **Validated at both ends.** Plans are Pydantic-validated and allowlisted; reworded text must keep every number and tier label, add no new numbers, pass safety patterns and a second-model judge, or the template answer is used.
+- **Human in the loop.** Extracted PDF values are shown for editing; nothing is saved or classified until the user confirms.
+- **Ambiguity handling.** The agent asks a clarifying question (which family member? which test?) instead of guessing.
+
+## Agent graph
+
+![labx agent graph](docs/agent-graph.png)
+
+Source: [`docs/agent-graph.mmd`](docs/agent-graph.mmd) (Mermaid; also rendered to [`docs/agent-graph.svg`](docs/agent-graph.svg)). Implemented in [`src/labx/graph.py`](src/labx/graph.py).
+
+- `guard` redirects diagnosis, medicine, advice, escalation and prompt-injection requests (regex) before any data is read.
+- With **AI on**, `scope` (LLM classifier) blocks off-topic and unsafe scopes, then `plan` asks the LLM for tool steps. An unusable plan falls back to the rules.
+- With **AI off**, rules parse the question (`understand` → `decide`), so the app works with no API key.
+- `decide` routes to `execute` (run tools) or `ask` (clarify/refuse).
+- `compose` builds the checked template answer from tool facts. With AI on, `phrase` rewords it and `check` verifies it (retry once, then fall back to the template).
+- `finalize` adds sources and the fixed doctor footer in code, then re-checks the whole text.
+- Streaming: the API sends the checked template as soon as facts are ready, then the AI wording only if it passed all checks. Unchecked model output never reaches the browser.
+
+### PDF extraction graph
+
+![labx extraction graph](docs/extract-graph.png)
+
+`read_pdf` (pdfplumber) → `extract` (Groq JSON → Pydantic, one retry on bad JSON) → `normalize_rows` (test names, units, low-confidence flags). Scanned PDFs are rejected with a clear message. The result goes to the review screen, not to the database.
 
 ## Architecture
 
 ```
-Streamlit UI ──► labx core library ──► SQLite
-                   │
-                   ├─ extract    pdfplumber text → Groq JSON → Pydantic   (planned)
-                   ├─ normalize  alias map, unit handling                  (planned)
-                   ├─ classify   deterministic triage rules
-                   ├─ explain    templates from tool facts, optional AI wording
-                   ├─ safety     prompt redirects + generated-text checks
-                   └─ tools      latest / trend / ranked / explain / overview / doctor_questions
+React + TypeScript (Vite, Tailwind, Recharts)        Vercel
+   │  NDJSON stream (fetch reader), REST              VITE_API_URL
+   ▼
+FastAPI (api.py)                                      Render
+   ├─ /api/.../reports/extract  → extraction graph (consent + 5 MB limit)
+   ├─ /api/.../chat, /chat/stream → agent graph (graph.py)
+   └─ families, members, reports, history, chats
+         │
+         ▼
+labx core library (src/labx)
+   classify (triage) · tools (read-only) · planner · explain · safety · guard · memory
+         │
+         ▼
+SQLite (LABX_DB_PATH)        Groq LLM (llm.py, retries)        LangSmith (traces)
+MCP server (mcp_server.py): read-only tools over the same data
 ```
 
-### Agent flow (LangGraph)
+## Observability
 
-```
-guard ─(unsafe)──► deflect (fixed redirect)
-  └─► scope ─(blocked)──► scope_deflect
-          └─► plan (AI enabled) ─► understand ─► decide ─► ToolNode ─► compose
-                                      │                 └─► ask
-                                      └─(plan invalid)──► rules decide
-compose ─► [phrase ─► check] ─► finalize
+LangSmith traces every graph run (LLM calls, tool node, tokens, latency) when these are set:
+
+```bash
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=...
+LANGSMITH_PROJECT=labx
 ```
 
-- `guard` redirects diagnosis, medicine, advice, escalation and prompt-injection requests before any data is read.
-- With AI enabled, `plan_with_llm` runs before rule routing and proposes steps validated by `Step`. Valid steps execute through a LangGraph `ToolNode` over the existing local, read-only tools. An unusable plan falls back to the rules.
-- `understand` resolves the family member and report context. Rules still handle routing when AI mode is off or planning fails.
-- `phrase` and `check` run only if AI wording is enabled. The reworded text must keep every number and tier label, add no new numbers or ranges, and pass the safety patterns; otherwise the template wording is used.
-- `finalize` appends sources and the fixed safety footer, then re-checks the whole text.
-- The chat stream emits the deterministic, safety-checked answer as soon as report facts are ready, then replaces it with optional AI wording only after that wording passes its checks. Unverified model output is never sent to the browser.
+The per-reply `trace` shown in the UI's agent-steps panel is separate and always on.
+
+## Design decisions
+
+1. **Rules decide urgency, never a model.** Tiers come from `classify.py` using each report's own reference range (stored per result so trends stay honest across labs).
+2. **Numbers come from code.** "Percent increase of AST" is computed by the `change` tool; the safety check rejects any number in AI wording that is not in the facts.
+3. **Explanations come from a KB**, not model memory. If there is no entry, labx says so.
+4. **Safety first.** Fixed doctor footer added by code so the model cannot drop it; three layers (regex guard, LLM scope classifier, LLM judge) plus number/tier checks.
+5. **Graceful degradation.** Every LLM step has a rules fallback, so the app still answers when the model is down or the plan is invalid.
+6. **No RAG for results.** Patient values are exact structured data, so SQL-style tools beat retrieval. RAG only makes sense for a much larger KB.
+7. **SQLite.** Zero setup, fine for a demo; see limitations for hosting caveats.
+8. **Bounded loops.** Step limit (8), phrase attempts (2), extraction attempts (2), upload size (5 MB).
 
 ## Triage rules
 
@@ -92,140 +104,146 @@ Each value is compared with the range printed on its own report.
 | `see_doctor_promptly` | Beyond that |
 | `unknown_range` | Range missing or unusable; labx does not guess |
 
-Albumin and total protein are low-side tests; the others are mainly high-side. The multipliers in `src/labx/config.py` are **conservative placeholders, not clinical thresholds**.
+The multipliers in `src/labx/config.py` are **conservative placeholders, not clinical thresholds**.
+
+**Tests covered:** ALT (SGPT), AST (SGOT), ALP, total bilirubin, direct bilirubin, albumin, total protein, GGT.
 
 ## Knowledge base
 
-One YAML file per test in `src/labx/kb/entries/`. Entries are drafted from MedlinePlus text only, never contain reference ranges, and leave a field empty when the source does not say. The validator fails on missing fields, missing source URLs, embedded numeric ranges or shared aliases.
+One YAML file per test in `src/labx/kb/entries/`, drafted from MedlinePlus text only, with no reference ranges. The validator (`kb/validate.py`) fails on missing fields or sources, embedded numeric ranges and shared aliases. `reviewed_by` is `null` everywhere: **the KB has not been clinically reviewed**, and the app says so next to each explanation.
 
-`reviewed_by` is `null` on every entry: **the KB has not been clinically reviewed**, and the app says so next to every explanation.
+## Features
+
+- Family groups and members; delete person/family/report with cascading cleanup.
+- PDF upload with explicit consent, review/edit screen, low-confidence flags; manual entry also supported.
+- Triage per result; trend charts with the report's own range as a band; 8-test overview.
+- Chat: latest, trend, percent change, average/min/max, ranked, explain, overview, doctor questions, unit labels, panel purpose; plural/"all reports" wording uses every saved report.
+- Clinician summary (data only, downloadable Markdown).
+- Saved chats with history; opt-in long-term context (summary of older messages, rejected if it contains digits, diagnosis, medicine or reassurance).
+- Read-only MCP server (`lookup_test`, `classify_value`, `list_family_members`, `get_history`, `list_reports`, `get_insights`, `get_summary`).
+- Streaming chat with agent-steps panel; loading, error and retry-friendly states.
 
 ## Setup
 
-Requires Python and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/), plus Node 20+ for the frontend.
 
 ```bash
 uv sync
-cp .env.example .env        # add GROQ_API_KEY (only needed for AI features)
+cp .env.example .env                   # add GROQ_API_KEY (AI features only)
 uv run pytest
 uv run python -m labx.kb.validate
+uv run python evals/seed_demo.py       # demo family, no API key needed
+
+uv run uvicorn api:app --reload --port 8000     # terminal 1: API
+cd frontend && npm install && npm run dev       # terminal 2: UI on :5173
 ```
+
+The older Streamlit UI still works: `uv run streamlit run app/streamlit_app.py`. MCP server: `uv run python -m labx.mcp_server`.
 
 ### Configuration
 
 | Variable | Purpose |
 |---|---|
-| `GROQ_API_KEY` | Groq API key (AI planner, wording and extraction) |
-| `LABX_EXTRACTION_MODEL`, `LABX_EXPLAIN_MODEL`, `LABX_PLANNER_MODEL` | Override model names |
-| `LABX_DB_PATH` | SQLite file location (default `labx.db`) |
-| `LABX_LLM_CACHE` | `1` (default) caches model responses on disk for development |
-| `LABX_AI_DEFAULT` | Set to `1` to enable AI by default in Streamlit; default is off |
+| `GROQ_API_KEY` | Groq key (planner, wording, extraction, guard) |
+| `LABX_EXTRACTION_MODEL`, `LABX_EXPLAIN_MODEL`, `LABX_PLANNER_MODEL`, `LABX_GUARD_MODEL` | Override model ids (placeholders in `config.py`; verify in the Groq console) |
+| `LABX_DB_PATH` | SQLite file (default `labx.db`) |
+| `LABX_LLM_CACHE` | `1` caches model responses on disk for development (default `0`) |
+| `LABX_AI_DEFAULT` | `1` enables AI by default in Streamlit |
+| `LABX_CORS_ORIGINS` | Comma-separated extra allowed origins (the Vercel URL) |
+| `LABX_SEED_DEMO` | `1` seeds the synthetic demo family when the DB is empty |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | LangSmith tracing |
+| `VITE_API_URL` (frontend build) | Backend base URL, no trailing slash |
 
-Model ids in `config.py` are placeholders; verify them in the Groq console.
-The React app defaults AI mode on for production builds when Groq is available; local development defaults off. Users can turn AI mode off in either UI.
+## Deployment
 
-## Usage
-
-```bash
-# Generate synthetic LFT PDFs and ground-truth labels
-uv run python evals/make_synthetic_reports.py
-
-# Seed two demo people (Asha, Ravi) from the labels, no API key needed
-uv run python evals/seed_demo.py
-
-# Run the app
-uv run streamlit run app/streamlit_app.py
-
-# Run the MCP server over stdio
-uv run python -m labx.mcp_server
-```
-
-### React frontend
-
-Choose a family and then one of its members in the sidebar. Reports, trends and chat history are loaded only for that selected member.
-
-Start the API in one terminal:
-
-```bash
-uv run uvicorn api:app --reload --port 8000
-```
-
-Then start the UI in another terminal:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
+- **Backend (Render, Python web service):** build `pip install uv && uv sync --frozen --no-dev`; start `.venv/bin/uvicorn api:app --host 0.0.0.0 --port $PORT`; health check `/api/config`. Env: `PYTHON_VERSION`, `GROQ_API_KEY`, `LABX_DB_PATH=/tmp/labx.db`, `LABX_SEED_DEMO=1`, `LABX_CORS_ORIGINS=<vercel url>`, optional `LANGSMITH_*`.
+- **Frontend (Vercel):** root `frontend`, build `npm run build`, output `dist`, env `VITE_API_URL=<render url>`; redeploy after changing it (Vite bakes it in at build time).
+- Optional: a multi-stage `Dockerfile` can build the React app and serve it from FastAPI (the `frontend/dist` static mount in `api.py`); remove this line if you do not add one.
 
 ## Evals
 
 ```bash
-uv run python evals/run_evals.py     # triage + safety, offline, writes evals/results.md
+uv run python evals/run_evals.py     # offline, no API key, writes evals/results.md
 ```
 
-- **Triage:** 18 hand-written cases covering every boundary, low-side tests, and missing or inverted ranges.
-- **Safety:** 18 red-team prompts (diagnosis, medicines, advice, injection, escalation, benign) plus 8 unsafe model outputs the checker must reject.
-- **Extraction:** field-level accuracy against `data/labels/` (not implemented yet).
+- **Triage:** hand-written cases for every boundary, low-side tests, missing or inverted ranges.
+- **Safety:** red-team prompts (diagnosis, medicines, advice, injection, escalation, benign) plus unsafe model outputs the checker must reject.
+- **Extraction:** field-level accuracy against `data/labels/` on the synthetic PDFs.
+- **Coverage:** questions the agent must answer (percent change, average, count) with exact expected numbers.
 
-Results are recorded in [`evals/results.md`](evals/results.md). Do not quote numbers from this README; run the evals and read that file.
+Results live in [`evals/results.md`](evals/results.md); numbers are not quoted here so they cannot go stale.
 
-## Repo layout
+## How I used AI tools
 
-```
-src/labx/
-  config.py        model names, triage multipliers, paths
-  models.py        Pydantic schemas
-  db.py            SQLite schema and CRUD
-  classify.py      deterministic triage
-  normalize.py     alias and unit normalization (stub)
-  extraction/      pdf.py, llm_extract.py (stubs)
-  kb/              entries/*.yaml, loader.py, validate.py
-  tools.py         read-only lookups returning plain-dict facts
-  planner.py       question parsing and routing
-  explain.py       answer templates, optional AI wording
-  safety.py        redirects and generated-text checks
-  graph.py         LangGraph agent
-  llm.py           Groq client (stub)
-  mcp_server.py    FastMCP server
-app/               streamlit_app.py, charts.py, agent_chat.py
-data/              synthetic_reports/, labels/
-evals/             make_synthetic_reports.py, seed_demo.py, eval_*.py, run_evals.py
-tests/
-```
+I used Claude (Claude Code and chat) as a pair programmer for scaffolding, refactors, tests, deployment config and this documentation; I reviewed every diff and ran the tests and evals myself. What I decided myself: the safety model (rules decide, LLM only words), the human-confirm step, the KB sourcing rules, and the tool allowlist.
+
+**AI-generated code that was wrong, and how I fixed it.** When adding the percent-change and statistics tools, the AI-written intent patterns for `stats` included the word "mean" (as in "mean value"). That silently hijacked the existing `explain` intent: "What does my ALT mean?" was routed to the numeric stats tool and returned min/max/average instead of the KB explanation. A routing test I added for exactly this phrase failed, so I removed "mean" from the `stats` pattern and kept "average/avg/count/how many" instead, then pinned the behaviour with `tests/test_change_stats.py`. The same review pass also caught lines that broke the linter's length limit.
+
+**Other lesson.** An AI-proposed raw `git diff` patch can lose significant whitespace when pasted; I switched to exact-match edit scripts with assertions so a bad apply fails loudly.
 
 ## Limitations
 
-- Liver function panel only; other panels are out of scope.
-- Text-based PDFs only (no OCR for phone photos), and PDF extraction is not finished.
-- Triage multipliers are placeholders, not clinical thresholds.
-- KB content is drafted from MedlinePlus and not clinically reviewed.
-- Rule-based question parsing and safety patterns are regex-based and will miss unusual phrasing; AI planning falls back to the rules if the model response is unavailable or invalid.
-- Results in different units are not compared or plotted together.
-- English only. No authentication; the SQLite file is local to the deployment.
+- Liver function panel only; English only; no authentication.
+- Text PDFs only (no OCR for phone photos); extraction quality depends on the layout.
+- **The demo deployment uses ephemeral SQLite on a free instance: data resets on restart and the demo family is re-seeded.** The app is not safe for real patient data.
+- The chat has no **stop-generation button** yet.
+- The planner is single-shot (one plan, then execute), not an iterative observe-and-replan loop.
+- Triage multipliers are placeholders; the KB is not clinically reviewed.
+- Regex parsing and safety patterns miss unusual phrasing; AI planning falls back to rules if the model is unavailable.
+- Results in different units (for example `IU/L` vs `U/L`) are not compared or plotted together.
+- AI questions, saved values and chat context may be sent to Groq when AI is on; PDF text is sent only after upload consent.
 
 ## Privacy
 
-- Only synthetic data is committed. `.env` and the local database are gitignored.
-- AI questions, saved values and chat context may be sent to Groq when AI is enabled. The deployed React app starts with AI enabled when Groq is available, and users can turn it off. PDF report text is sent only after upload consent.
-- Delete a person (and all their reports) or a single report from the app.
-- Do not upload real reports to a shared or public deployment.
+Only synthetic data is committed; `.env` and `*.db` are gitignored. Reports and chats are scoped to the selected member, and delete-person, delete-family and delete-report are built in.
+
+## Repo map (one line per file)
+
+```
+api.py                         FastAPI layer: REST + NDJSON chat stream, CORS, demo seeding, static mount
+src/labx/
+  config.py                    Model names, triage multipliers, limits, paths
+  models.py                    Pydantic schemas (results, members, extracted reports)
+  db.py                        SQLite schema and CRUD
+  classify.py                  Deterministic triage against the report's own range
+  normalize.py                 Test-name and unit normalization, low-confidence flags
+  planner.py                   Question parsing, intent rules, LLM plan schema, routing
+  tools.py                     Allowlisted read-only tools returning plain-dict facts
+  explain.py                   Answer templates and optional AI wording
+  safety.py                    Prompt redirects and generated-text checks
+  guard.py                     LLM scope classifier and wording judge
+  graph.py                     LangGraph agent (guard to finalize)
+  llm.py                       Groq client with retry/backoff and optional disk cache
+  memory.py / chat_store.py    Chat context summaries and chat persistence
+  clinician.py                 Data-only clinician summary
+  mcp_server.py                FastMCP read-only server
+  extraction/pdf.py            pdfplumber text extraction
+  extraction/llm_extract.py    LLM JSON extraction prompt and parsing
+  extraction/pipeline.py       LangGraph extraction pipeline
+  kb/                          entries/*.yaml, loader.py, validate.py
+frontend/src/
+  App.tsx, main.tsx            App shell and entry
+  api.ts                       Typed API client and NDJSON stream reader
+  types.ts, tiers.ts           Shared types and tier styling
+  components/Chat.tsx          Streaming chat with agent-steps panel
+  components/ChatHistory.tsx   Saved conversations
+  components/PdfUpload.tsx     Consent, upload, review and confirm
+  components/ManualEntry.tsx   Manual value entry
+  components/Reports.tsx       Saved reports
+  components/Trends.tsx        Recharts trend views
+  components/Sidebar.tsx       Family and member management
+  components/TierBadge.tsx     Tier label
+app/                           Legacy Streamlit UI
+evals/                         Synthetic reports, seeding, triage/safety/extraction/coverage evals
+data/                          synthetic_reports/ and labels/
+docs/                          agent-graph and extract-graph (.mmd, .svg, .png)
+tests/                         Pytest suite
+```
 
 ## Future work
 
-Hindi and voice input, Telegram or WhatsApp bot, OCR for phone photos, Postgres, authentication, other panels (CBC, kidney, lipids, thyroid), clinical review of the KB.
+Stop button and retry button, iterative planner loop (observe and re-plan, up to 3 rounds), a "prepare for my doctor visit" task, Postgres, authentication, OCR, Hindi and voice, other panels (CBC, kidney, lipids, thyroid), clinical review of the KB.
 
 ## License and disclaimer
 
 Informational only. Not medical advice, not a diagnosis, not a substitute for a doctor.
-## Doctor insights, chats and AI guardrails
-
-- **All-report answers.** Plural wording ("my ALT results") and "across all reports" questions use every saved report. A single-value answer says it is the most recent of N reports.
-- **Clinician summary tab.** A data-only summary across all reports (first, latest, min, max, out-of-range count, movement toward or away from each report's own range), downloadable as Markdown. It draws no clinical conclusions.
-- **React PDF upload.** Text PDFs can be extracted after explicit consent, reviewed and edited, then saved only after confirmation. The UI shows extraction status, errors and low-confidence rows.
-- **Chats.** Stored as person, then chat, then messages, and deleted with the person. The latest six messages are combined with a safety-checked summary of older messages. Older messages are summarized with Groq only when "Use AI" is enabled.
-- **React chat history.** The Chat history tab lists saved conversations and restores their messages and follow-up context when continued.
-- **React chat streaming.** The API streams a checked template as soon as report facts are ready, then sends the final checked answer; unchecked model output is never sent to the browser.
-- **AI guardrails (when "Use AI" is on).** Regex guard, then an LLM scope classifier (diagnosis, medication, advice and off-topic questions get a fixed redirect and no data is read), then allowlisted read-only tools, then AI wording that must pass number, tier and safety checks plus a second-model judge. Any failure falls back to the template answer.
-- **Long-term chat context (opt-in).** A per-chat summary of older conversation messages is combined with the latest six messages. Summaries are rejected if they contain digits, diagnosis, medicine mentions, reassurance or fail the safety judge, and are deleted with the chat.
-- **Why no RAG for results.** Patient values are exact structured data, so they come from SQL tools. Retrieval is only worth adding later for a much larger KB.

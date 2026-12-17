@@ -1,0 +1,30 @@
+flowchart TB
+  S([START]) --> G[guard<br/>regex safety check]
+  G -- unsafe --> D[deflect<br/>fixed redirect]
+  G -- AI off --> U
+  G -- AI on --> SC[scope<br/>LLM scope classifier]
+  SC -- blocked --> SD[scope_deflect<br/>fixed redirect]
+  SC -- ok --> P[plan<br/>LLM planner, validated]
+  P --> U[understand<br/>member, tests, intents]
+  U --> DE{decide}
+  DE -- ask / refuse --> A[ask<br/>clarify or refuse]
+  DE -- execute --> X[execute<br/>ToolNode: read-only tools]
+  X --> C[compose<br/>template from facts]
+  C -- AI off --> F[finalize<br/>sources + doctor footer]
+  C -- AI on --> PH[phrase<br/>LLM wording]
+  PH --> CH{check<br/>numbers, tiers, safety, judge}
+  CH -- pass --> F
+  CH -- fail, retry once --> PH
+  CH -- fail again --> F
+  D --> E([END])
+  SD --> E
+  A --> E
+  F --> E
+  classDef safe fill:#ffc9c9,stroke:#ef4444,color:#000
+  classDef llm fill:#d0bfff,stroke:#8b5cf6,color:#000
+  classDef rule fill:#a5d8ff,stroke:#4a9eed,color:#000
+  classDef tool fill:#b2f2bb,stroke:#22c55e,color:#000
+  class G,D,SD,A safe
+  class SC,P,PH,CH llm
+  class U,DE,C,F rule
+  class X tool

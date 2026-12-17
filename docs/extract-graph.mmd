@@ -1,0 +1,9 @@
+flowchart LR
+  S([START]) --> R[read_pdf<br/>pdfplumber text]
+  R -- no text / error --> E([END])
+  R -- text --> X[extract<br/>Groq JSON to Pydantic]
+  X -- parsed --> N[normalize_rows<br/>names, units, flags]
+  X -- unparseable, retry once --> X
+  X -- service error / retries used --> E
+  N --> E
+  E --> H[/Human review and confirm in UI/]
