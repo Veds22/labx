@@ -12,6 +12,9 @@ import type {
   TestInfo,
 } from "./types";
 
+// API base: empty in dev (Vite proxy) or the Render URL from VITE_API_URL in production.
+const API = `${(import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "")}/api`;
+
 async function errorMessage(res: Response): Promise<string> {
   let message = `Request failed (${res.status})`;
   try {
@@ -25,7 +28,7 @@ async function errorMessage(res: Response): Promise<string> {
 
 // Fetch JSON from the API and turn error responses into readable Error messages.
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
@@ -71,7 +74,7 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     form.append("consent", String(consent));
-    const res = await fetch(`/api/members/${memberId}/reports/extract`, {
+    const res = await fetch(`${API}/members/${memberId}/reports/extract`, {
       method: "POST",
       body: form,
     });
@@ -101,7 +104,7 @@ export const api = {
     signal: AbortSignal,
     onEvent: (event: ChatStreamEvent) => void | Promise<void>,
   ): Promise<{ reply: ChatReply; chatId: number }> => {
-    const res = await fetch(`/api/members/${memberId}/chat/stream`, {
+    const res = await fetch(`${API}/members/${memberId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
       body: JSON.stringify(body),
