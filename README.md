@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Live demo** | `<ADD VERCEL URL>` (API on Render: `<ADD RENDER URL>`; first request may take ~50 s while the free instance wakes) |
+| **Live demo** | `https://labx-mu.vercel.app/` (API on Render: `https://labx-api.onrender.com`; first request may take ~50 s while the free instance wakes) |
 | **Demo video** | `<ADD DRIVE LINK>` |
 | **Repo** | https://github.com/Veds22/labx |
 
