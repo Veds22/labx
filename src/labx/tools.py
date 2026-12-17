@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import statistics
 from dataclasses import dataclass
 from typing import Literal, get_args
 
@@ -21,11 +22,15 @@ ToolName = Literal[
     "insights",
     "units",
     "panel_info",
+    "change",
+    "stats",
 ]
 TOOL_NAMES: tuple[str, ...] = get_args(ToolName)
-PER_TEST_TOOLS = frozenset({"latest", "trend", "ranked", "explain"})  # need a test_id
+PER_TEST_TOOLS = frozenset(
+    {"latest", "trend", "ranked", "explain", "change", "stats"}
+)  # need a test_id
 DATA_TOOLS = frozenset(
-    {"latest", "trend", "ranked", "overview", "doctor_questions", "insights"}
+    {"latest", "trend", "ranked", "overview", "doctor_questions", "insights", "change", "stats"}
 )  # need saved reports
 ABNORMAL = ("mild", "marked", "see_doctor_promptly")
 
@@ -301,6 +306,64 @@ def panel_info() -> dict:
     }
 
 
+def pct_change(old: float, new: float) -> float | None:
+    """Return the percent change from old to new (1 decimal), or None when old is zero."""
+    return None if old == 0 else round((new - old) / old * 100, 1)
+
+
+def _pair(before: dict, after: dict) -> dict:
+    """Describe the change between two same-unit points, computed in code never by the model."""
+    diff = round(after["value"] - before["value"], 6)
+    return {
+        "from_date": before["report_date"], "from_value": before["value"],
+        "to_date": after["report_date"], "to_value": after["value"],
+        "unit": after["unit"], "abs": diff, "pct": pct_change(before["value"], after["value"]),
+        "direction": "higher" if diff > 0 else ("lower" if diff < 0 else "unchanged"),
+        "from_tier": before["tier"], "to_tier": after["tier"],
+    }  # fmt: skip
+
+
+def change(ctx: ToolContext, test_id: str) -> dict:
+    """Return amount and percent change previous-to-latest and first-to-latest (same unit only)."""
+    base = {"kind": "change", "test_id": test_id, "test_name": ctx.name(test_id)}
+    history = db.get_history(ctx.conn, ctx.member_id, test_id)
+    if not history:
+        return {**base, "found": False}
+    points = [_point(row) for row in history]
+    same = [p for p in points if p["unit"] == points[-1]["unit"]]
+    return {
+        **base,
+        "found": True,
+        "n": len(same),
+        "n_other_units": len(points) - len(same),
+        "previous": _pair(same[-2], same[-1]) if len(same) >= 2 else None,
+        "first": _pair(same[0], same[-1]) if len(same) >= 3 else None,
+    }
+
+
+def stats(ctx: ToolContext, test_id: str) -> dict:
+    """Return min, max, mean and out-of-range count across saved results in the latest unit."""
+    base = {"kind": "stats", "test_id": test_id, "test_name": ctx.name(test_id)}
+    history = db.get_history(ctx.conn, ctx.member_id, test_id)
+    if not history:
+        return {**base, "found": False}
+    points = [_point(row) for row in history]
+    same = [p for p in points if p["unit"] == points[-1]["unit"]]
+    values = [p["value"] for p in same]
+    return {
+        **base,
+        "found": True,
+        "n": len(same),
+        "unit": same[-1]["unit"],
+        "min": min(values),
+        "max": max(values),
+        "mean": round(statistics.fmean(values), 2),
+        "n_out_of_range": sum(p["tier"] in ABNORMAL for p in same),
+        "last_tier": same[-1]["tier"],
+        "n_other_units": len(points) - len(same),
+    }
+
+
 def run_step(ctx: ToolContext, step: Step) -> dict:
     """Run one step and return its facts."""
     if step.tool == "latest":
@@ -311,6 +374,10 @@ def run_step(ctx: ToolContext, step: Step) -> dict:
         return ranked(ctx, step.test_id)
     if step.tool == "explain":
         return explain(ctx, step.test_id)
+    if step.tool == "change":
+        return change(ctx, step.test_id)
+    if step.tool == "stats":
+        return stats(ctx, step.test_id)
     if step.tool == "overview":
         return overview(ctx)
     if step.tool == "insights":

@@ -36,6 +36,7 @@ export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: 
   const [loadingHistory, setLoadingHistory] = useState(chatId !== null);
   const [historyError, setHistoryError] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  const abortController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (chatId === null) return;
@@ -68,6 +69,8 @@ export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: 
     };
   }, [memberId, chatId]);
 
+  useEffect(() => () => abortController.current?.abort(), []);
+
   // Keep the newest message in view.
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
@@ -91,6 +94,8 @@ export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: 
     setBusy(true);
     setStreamStatus("Preparing your answer...");
     setMessages((m) => [...m, { role: "user", text: q }, { role: "assistant", text: "" }]);
+    const controller = new AbortController();
+    abortController.current = controller;
     try {
       const { reply, chatId: savedChatId } = await api.streamChat(
         memberId,
@@ -101,10 +106,15 @@ export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: 
           prior_intents: prior.intents,
           prior_tests: prior.tests,
         },
-        (event: ChatStreamEvent) => {
+        controller.signal,
+        async (event: ChatStreamEvent) => {
           if (event.type === "status") {
             setStreamStatus(event.text);
-          } else if (event.type === "chunk") {
+          } else if (event.type === "chunk" || event.type === "final_chunk") {
+            if (event.type === "final_chunk") {
+              await new Promise((resolve) => window.setTimeout(resolve, 20));
+              if (controller.signal.aborted) return;
+            }
             setStreamStatus("Receiving checked answer...");
             updateLastAssistant((message) => ({ ...message, text: message.text + event.text }));
           } else if (event.type === "done") {
@@ -117,12 +127,17 @@ export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: 
       onChatIdChange(savedChatId);
       updateLastAssistant((message) => ({ ...message, text: reply.text, reply }));
     } catch (err) {
-      const message = (err as Error).message;
-      updateLastAssistant((current) => ({
-        ...current,
-        text: current.text ? `${current.text}\n\nResponse interrupted: ${message}` : `Something went wrong: ${message}`,
-      }));
+      const stopped = controller.signal.aborted || (err instanceof Error && err.name === "AbortError");
+      const message = err instanceof Error ? err.message : String(err);
+      updateLastAssistant((current) => {
+        let text: string;
+        if (stopped) text = current.text ? `${current.text}\n\nStopped` : "Stopped";
+        else if (current.text) text = `${current.text}\n\nResponse interrupted: ${message}`;
+        else text = `Something went wrong: ${message}`;
+        return { ...current, text };
+      });
     } finally {
+      if (abortController.current === controller) abortController.current = null;
       setBusy(false);
       setStreamStatus("");
     }
@@ -201,7 +216,15 @@ export default function Chat({ memberId, chatId, onChatIdChange, aiAvailable }: 
           placeholder="Ask about your results"
           className="flex-1 rounded-md border border-line px-3 py-2 text-sm outline-none focus:border-brand"
         />
-        <button disabled={busy || !draft.trim()} className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Send</button>
+        {busy ? (
+          <button type="button" onClick={() => abortController.current?.abort()} className="rounded-md border border-line px-4 py-2 text-sm font-medium">
+            Stop
+          </button>
+        ) : (
+          <button type="submit" disabled={!draft.trim()} className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+            Send
+          </button>
+        )}
       </form>
     </div>
   );

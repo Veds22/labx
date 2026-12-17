@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+import eval_coverage
 import eval_extraction
 import eval_safety
 import eval_triage
@@ -17,7 +18,7 @@ def main() -> int:
         f"{re.escape(eval_extraction.START)}.*?{re.escape(eval_extraction.END)}\n?", previous, re.S
     )
     sections, ok = [], True
-    for module in (eval_triage, eval_safety):
+    for module in (eval_triage, eval_safety, eval_coverage):
         text, passed = module.run()
         sections.append(text)
         ok = ok and passed

@@ -423,11 +423,11 @@ def stream_chat(member_id: int, body: ChatIn) -> StreamingResponse:
                     entries=kb(),
                     history=history,
                 ):
-                    if event_type == "chunk":
+                    if event_type in ("chunk", "final_chunk"):
                         if not isinstance(payload, str):
                             raise TypeError("Chat stream chunk must be text.")
                         yield json.dumps(
-                            {"type": "chunk", "text": payload}, ensure_ascii=False
+                            {"type": event_type, "text": payload}, ensure_ascii=False
                         ) + "\n"
                     else:
                         if not isinstance(payload, AgentReply):

@@ -411,8 +411,8 @@ def stream_agent(
     prior_tests: list[str] | tuple[str, ...] = (),
     entries: dict[str, dict] | None = None,
     history: str = "",
-) -> Iterator[tuple[Literal["chunk", "done"], str | AgentReply]]:
-    """Stream checked template chunks early, then the final safety-checked reply."""
+) -> Iterator[tuple[Literal["chunk", "final_chunk", "done"], str | AgentReply]]:
+    """Stream checked template or final reply chunks, then the final reply."""
     if not question.strip():
         yield "done", AgentReply("ask", EMPTY_TEXT, "asked")
         return
@@ -427,8 +427,9 @@ def stream_agent(
         "trace": [],
     }
     sent_preview = False
+    sent_done = False
     for state in build_graph(deps).stream(graph_input, stream_mode="values"):
-        if not sent_preview and "draft" in state:
+        if not use_ai and not sent_preview and "draft" in state:
             preview = _answer_text(
                 deps,
                 state["facts"],
@@ -436,10 +437,15 @@ def stream_agent(
                 state["parsed"],
                 state["draft"],
             )
-            sent_preview = True
             if not safety.check_generated_text(preview):
+                sent_preview = True
                 for offset in range(0, len(preview), 32):
                     yield "chunk", preview[offset : offset + 32]
-        if "reply" in state:
+        if "reply" in state and not sent_done:
+            if not sent_preview:
+                reply_text = state["reply"].text
+                for offset in range(0, len(reply_text), 32):
+                    yield "final_chunk", reply_text[offset : offset + 32]
+                sent_preview = True
             yield "done", state["reply"]
-            return
+            sent_done = True

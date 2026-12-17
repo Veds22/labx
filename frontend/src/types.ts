@@ -114,5 +114,6 @@ export interface SavedChatMessage {
 export type ChatStreamEvent =
   | { type: "status"; text: string }
   | { type: "chunk"; text: string }
+  | { type: "final_chunk"; text: string }
   | { type: "done"; reply: ChatReply; chat_id: number }
   | { type: "error"; message: string };

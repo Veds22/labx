@@ -13,7 +13,9 @@ TIER_TEXT = {
     "see_doctor_promptly": "see a doctor promptly",
     "unknown_range": "unknown range",
 }
-_DATA_KINDS = ("latest", "trend", "ranked", "overview", "doctor_questions", "insights")
+_DATA_KINDS = (
+    "latest", "trend", "ranked", "overview", "doctor_questions", "insights", "change", "stats"
+)
 
 
 def _value(value: float, unit: str | None) -> str:
@@ -215,6 +217,63 @@ def _panel_info(fact: dict) -> str:
     return fact["summary"]
 
 
+def _delta(pair: dict) -> str:
+    """Describe one before/after pair with its amount and percent change."""
+    unit = pair["unit"]
+    before = f"{_value(pair['from_value'], unit)} on {pair['from_date']}"
+    after = f"{_value(pair['to_value'], unit)} on {pair['to_date']}"
+    start, end = TIER_TEXT[pair["from_tier"]], TIER_TEXT[pair["to_tier"]]
+    tier = f"tier unchanged ({end})" if start == end else f"tier {start} to {end}"
+    if pair["direction"] == "unchanged":
+        return f"{before} to {after}: unchanged; {tier}."
+    amount = _value(abs(pair["abs"]), unit)
+    pct = pair["pct"]
+    pct_text = f"{pct:+g}%" if pct is not None else "percent change not defined (earlier value 0)"
+    return f"{before} to {after}: {pair['direction']} by {amount} ({pct_text}); {tier}."
+
+
+def _change(fact: dict) -> str:
+    """Render amount and percent change between saved results (computed by code)."""
+    name = fact["test_name"]
+    if not fact["found"]:
+        return f"{name}: I don't have a saved result for this test."
+    other = fact["n_other_units"]
+    note = f"{other} earlier result(s) use a different unit and are not compared." if other else ""
+    if fact["previous"] is None:
+        return " ".join(
+            [f"{name}: only one saved result so far, so there is no change to calculate.", note]
+        ).strip()
+    lines = [f"{name} change between saved reports:"]
+    lines.append("- Previous to latest: " + _delta(fact["previous"]))
+    if fact["first"]:
+        lines.append("- First to latest: " + _delta(fact["first"]))
+    if note:
+        lines.append(note)
+    lines.append(
+        "Percent change is arithmetic on the saved values. Each result is judged against the "
+        "range printed on its own report."
+    )
+    return "\n".join(lines)
+
+
+def _stats(fact: dict) -> str:
+    """Render min, max, mean and out-of-range count for a test."""
+    name = fact["test_name"]
+    if not fact["found"]:
+        return f"{name}: I don't have a saved result for this test."
+    unit = fact["unit"]
+    plural = "s" if fact["n"] != 1 else ""
+    text = (
+        f"{name} across {fact['n']} saved report{plural}: lowest {_value(fact['min'], unit)}, "
+        f"highest {_value(fact['max'], unit)}, average {_value(fact['mean'], unit)}; "
+        f"{fact['n_out_of_range']} of {fact['n']} outside the range printed on their reports; "
+        f"latest tier {TIER_TEXT[fact['last_tier']]}."
+    )
+    if fact["n_other_units"]:
+        text += f" {fact['n_other_units']} earlier result(s) use a different unit, not included."
+    return text
+
+
 _RENDERERS = {
     "latest": _latest,
     "trend": _trend,
@@ -224,6 +283,8 @@ _RENDERERS = {
     "doctor_questions": _questions,
     "insights": _insights,
     "units": _units,
+    "change": _change,
+    "stats": _stats,
     "panel_info": _panel_info,
 }
 
@@ -250,6 +311,10 @@ def latest_tiers(facts: list[dict]) -> list[str]:
             tiers += [
                 point["tier"] for group in fact["groups"] for point in group["points"]
             ]
+        elif fact["kind"] == "change" and fact["found"] and fact["previous"]:
+            tiers.append(fact["previous"]["to_tier"])
+        elif fact["kind"] == "stats" and fact["found"]:
+            tiers.append(fact["last_tier"])
         elif fact["kind"] == "overview":
             tiers += [r["tier"] for r in fact["rows"] if r["found"]]
         elif fact["kind"] == "insights":

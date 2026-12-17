@@ -67,6 +67,24 @@ Wording the checker must reject before it could reach a user.
 | You should avoid alcohol and eat less fat. | PASS |
 | This is harmless. | PASS |
 
+## Coverage: answerable questions (11/11 passed)
+
+Model off. Each question must pick the expected tool, and the answer must contain the number computed by code.
+
+| Question | Expected tool | Got | Result |
+|---|---|---|---|
+| Give percentage increase of AST | change(ast) | change(ast) | PASS |
+| How much did my AST increase? | change(ast) | change(ast) | PASS |
+| What is the difference in AST between reports? | change(ast) | change(ast) | PASS |
+| Compare my AST over time | change(ast) | change(ast) | PASS |
+| What is the average ALT? | stats(alt) | stats(alt) | PASS |
+| How many times was ALT out of range? | stats(alt) | stats(alt), latest(alt) | PASS |
+| Show the trend for AST | trend(ast) | trend(ast) | PASS |
+| What was my latest ALT? | latest(alt) | latest(alt) | PASS |
+| Second highest ALT value | ranked(alt) | ranked(alt) | PASS |
+| Explain GGT | explain(ggt) | explain(ggt) | PASS |
+| ALT | latest(alt) | latest(alt) | PASS |
+
 <!-- extraction:start -->
 ## Extraction accuracy (synthetic reports, live model)
 

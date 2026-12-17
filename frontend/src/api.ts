@@ -98,12 +98,14 @@ export const api = {
       prior_intents: string[];
       prior_tests: string[];
     },
-    onEvent: (event: ChatStreamEvent) => void,
+    signal: AbortSignal,
+    onEvent: (event: ChatStreamEvent) => void | Promise<void>,
   ): Promise<{ reply: ChatReply; chatId: number }> => {
     const res = await fetch(`/api/members/${memberId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
       body: JSON.stringify(body),
+      signal,
     });
     if (!res.ok) throw new Error(await errorMessage(res));
     if (!res.body) throw new Error("The browser cannot read the chat response stream.");
@@ -113,10 +115,12 @@ export const api = {
     let buffer = "";
     let reply: ChatReply | null = null;
     let chatId: number | null = null;
-    const consume = (line: string) => {
+    const consume = async (line: string) => {
+      signal.throwIfAborted();
       if (!line.trim()) return;
       const event = JSON.parse(line) as ChatStreamEvent;
-      onEvent(event);
+      await onEvent(event);
+      signal.throwIfAborted();
       if (event.type === "error") throw new Error(event.message);
       if (event.type === "done") {
         reply = event.reply;
@@ -130,10 +134,10 @@ export const api = {
         buffer += decoder.decode(value, { stream: !done });
         const lines = buffer.split(/\r?\n/);
         buffer = lines.pop() ?? "";
-        lines.forEach(consume);
+        for (const line of lines) await consume(line);
         if (done) break;
       }
-      if (buffer.trim()) consume(buffer);
+      if (buffer.trim()) await consume(buffer);
     } finally {
       reader.releaseLock();
     }
