@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import sys
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import date
 from functools import lru_cache
@@ -16,6 +18,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from labx import config, db, memory
@@ -26,10 +29,31 @@ from labx.graph import AgentReply, ask_agent, stream_agent
 from labx.kb.loader import load_entries
 from labx.models import FamilyMember, Result
 
-app = FastAPI(title="labx API", description="Informational only. Not a diagnosis.")
+def _cors_origins() -> list[str]:
+    """Return dev origins plus any comma-separated origins in LABX_CORS_ORIGINS."""
+    extra = [o.strip() for o in os.getenv("LABX_CORS_ORIGINS", "").split(",") if o.strip()]
+    return ["http://localhost:5173", "http://127.0.0.1:5173", *extra]
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Seed the synthetic demo family on first start when LABX_SEED_DEMO=1 and the DB is empty."""
+    if os.getenv("LABX_SEED_DEMO") == "1":
+        sys.path.insert(0, str(config.ROOT_DIR / "evals"))
+        from seed_demo import seed
+
+        with session() as conn:
+            if not db.list_members(conn):
+                seed(conn)
+    yield
+
+
+app = FastAPI(
+    title="labx API", description="Informational only. Not a diagnosis.", lifespan=lifespan
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -455,3 +479,9 @@ def stream_chat(member_id: int, body: ChatIn) -> StreamingResponse:
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# --- Built React app (same origin as the API, so no CORS needed in production) ---
+_DIST = config.ROOT_DIR / "frontend" / "dist"
+if _DIST.is_dir():
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="web")
